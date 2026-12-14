@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-16'
+    const BUILD = 'ui-28'
 
     /**
      * Ловушка ошибок.
@@ -104,8 +104,6 @@ window.__ModuleLoader__.load({
         'panel.noModel': 'не выбрана',
         'panel.perShot': 'кадр',
         'panel.back': 'К списку',
-        'panel.history': 'Что делали',
-        'panel.noHistory': 'С кадром ещё ничего не делали',
         'panel.logClean': 'Убрал вещи владельца',
         'panel.logWatermark': 'Нанесена надпись',
         'panel.pickVariant': 'клик — посмотреть',
@@ -162,8 +160,6 @@ window.__ModuleLoader__.load({
         'panel.noModel': 'none selected',
         'panel.perShot': 'shot',
         'panel.back': 'Back to list',
-        'panel.history': 'What was done',
-        'panel.noHistory': 'Nothing has been done to this frame yet',
         'panel.logClean': 'Removed the owner’s belongings',
         'panel.logWatermark': 'Lettering applied',
         'panel.pickVariant': 'double-click to choose a variant',
@@ -331,7 +327,9 @@ window.__ModuleLoader__.load({
      * `fetch` и превращает в blob-URL; копия живёт до размонтирования.
      */
     function usePhotoUrl(sessionId, folder, photo, version, revision, variant) {
-      const [url, setUrl] = React.useState(undefined)
+      const key=JSON.stringify([sessionId,folder,photo,version,revision,variant])
+      const [loaded,setUrl]=React.useState(undefined)
+      const url=loaded?.key===key?loaded?.url:undefined
       const [failed, setFailed] = React.useState(false)
       React.useEffect(() => {
         if (photo === undefined || photo === '') return undefined
@@ -355,7 +353,7 @@ window.__ModuleLoader__.load({
           .then(blob => {
             if (!live) return
             created = URL.createObjectURL(blob)
-            setUrl(created)
+            setUrl({key,url:created})
           })
           .catch(() => { if (live) setFailed(true) })
         return () => {
@@ -367,53 +365,75 @@ window.__ModuleLoader__.load({
     }
 
     /** Строка объекта в списке: миниатюра первого кадра и данные. */
-    function ObjectRow({ sessionId, item, onSelect, t }) {
-      const { hover, props } = useHover()
-      // Обложка — оригинал первого кадра; если кадров нет, рисуем пустое место.
-      const cover = usePhotoUrl(sessionId, item.folder, item.cover ?? '', 'original', 0)
-      return h('button', {
-        type: 'button',
-        onClick: () => onSelect(item.folder),
-        ...props,
-        style: {
-          display: 'flex', gap: 12, alignItems: 'center',
-          width: '100%', boxSizing: 'border-box', padding: 8, textAlign: 'left',
-          font: 'inherit', cursor: 'pointer', color: T.text,
-          background: hover ? T.hover : T.surface,
-          border: 'none', borderRadius: 12,
-        },
-      },
-      h('span', {
-        style: {
-          flex: 'none', width: 64, height: 48, borderRadius: 8, overflow: 'hidden',
-          background: 'var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.12))',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        },
-      },
-      cover.url === undefined
-        ? h('span', { style: { fontSize: 10, color: T.faint } },
-            item.photos === 0 ? t('panel.noPhotosShort') : '…')
-        : h('img', {
-            src: cover.url, alt: item.title, draggable: false,
-            style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
-          })),
-      h('span', { style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 } },
-        h('span', {
-          style: {
-            fontSize: 14, fontWeight: 600, overflow: 'hidden',
-            textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          },
-        }, item.title),
-        h('span', {
-          style: {
-            fontSize: 12, color: T.quiet, overflow: 'hidden',
-            textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          },
-        }, item.address === '' ? '—' : item.address),
-        h('span', { style: { fontSize: 11, color: T.faint } },
-          `${t('panel.photos')}: ${item.photos} · ${t('panel.finished')}: ${item.cleaned}`)))
+    function ObjectRow({sessionId,item,onSelect,t}) {
+      const cover=usePhotoUrl(sessionId,item.folder,item.cover??'','original',0)
+      return h('button',{className:'apt17',onClick:()=>onSelect(item.folder)},
+        cover.url?h('img',{src:cover.url,alt:''}):h('span',null,item.cover?'…':'Нет фото'),
+        h('span',{className:'info28'},
+          h('strong',{title:item.title},item.title),
+          item.address&&item.address!==item.title&&h('small',{title:item.address},item.address)),
+        h('small',{className:'count28'},'Фото · '+item.photos+'   /   С вариантами · '+item.cleaned))
     }
+    const look17=`
+    .apt17{display:grid;grid-template-columns:74px minmax(0,1fr) auto;align-items:center;gap:14px;width:100%;border:0;border-radius:10px;padding:8px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;font:inherit}
+    .apt17:hover,.apt17:focus-visible{background:var(--dsw-alias-bg-layer-1)}
+    .apt17>img,.apt17>span:first-child{width:74px;height:54px;display:grid;place-items:center;background:var(--dsw-alias-bg-layer-2);font-size:11px;object-fit:cover;border-radius:7px}
+    .apt17 .info28{display:grid;gap:2px;min-width:0}
+    .apt17 strong,.apt17 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .apt17 strong{font-size:15px;font-weight:600}
+    .apt17 small{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+    .apt17 .count28{color:var(--dsw-alias-label-tertiary)}
+    @container catalog28 (max-width:530px){
+      .apt17{grid-template-columns:62px minmax(0,1fr);gap:2px 10px;padding:7px 4px}
+      .apt17>img,.apt17>span:first-child{grid-row:1/3;width:62px;height:54px}
+      .apt17 .info28{align-self:end}.apt17 .count28{grid-column:2;align-self:start}}
+    .fs13 .desk{gap:8px;padding:12px}
+    .fs13 .desk .target{font-size:13px;font-weight:600}
+    .fs13 .desk .tasks{display:flex;flex-flow:row wrap;gap:4px;max-height:106px;overflow:auto;align-items:center}
+    .fs13 .desk .tasks button{font-size:12px;line-height:1.25;min-height:29px;height:auto;max-width:100%;overflow-wrap:anywhere;justify-content:center;padding:5px 8px;background:#ffffff09;color:#dce1e4}
+    .fs13 .desk .tasks button:hover:not(:disabled),.fs13 .desk .tasks button.on{color:var(--mint);background:#29423b}
+    @container fest (max-width:620px){.fs13 .desk{gap:5px;padding:8px}.fs13 .desk .tasks button{font-size:12px;padding:5px 8px}}
 
+    .fs13 .viewer .versions button{flex-direction:column;position:relative;padding:4px 4px 6px;gap:4px;min-width:76px}
+    .fs13 .viewer .versions img{display:block;width:clamp(72px,9cqw,114px);height:clamp(58px,9vh,100px);border-radius:6px}
+    .fs13 .viewer .versions .chosen{position:absolute;top:8px;right:8px;background:#15191dde;color:white;border-radius:50%;width:21px}
+    .fs13 .veil17{position:absolute;inset:0;background:#0009;display:grid;place-items:center;z-index:90}
+    .fs13 .box17{width:min(360px,92%);padding:20px;background:#25292c;border-radius:16px;max-height:85%;overflow:auto}
+    .fs13 .box17 button{background:#383d41}
+    .fs13 .box17 .danger17{background:#f8bbb4;color:#421310}
+    .fs13 .rail .trash17{flex:none;top:0;z-index:2;color:#c6cbcd;font-size:12px;position:sticky;background:#272b2e}
+    @container fest (max-width:620px){.fs13 .viewer .versions img{width:62px;height:53px}.fs13 .viewer .versions button{min-width:66px;font-size:11px}.fs13 .layout{min-height:685px}}
+    `
+    const sources18=`
+
+
+
+
+
+
+
+
+.fs13 .rail .tile .foot{max-width:calc(100% - 8px);left:4px;bottom:4px;padding:3px 5px;display:flex;flex-wrap:wrap;gap:0 5px;font-size:11px;line-height:14px}
+.fs13 .source19{font-size:10px;overflow-wrap:anywhere}
+.fs13 .queue19{display:flex;gap:5px 12px;flex-wrap:wrap;max-height:88px;overflow:auto;color:#d4dadd;font-size:12px}
+.fs13 .queue19 span{white-space:nowrap}
+@container fest (max-width:620px){.fs13 .rail .thumb{height:84px}.fs13 .rail .tile .foot{flex-direction:column;align-items:start;padding:2px 3px}.fs13 .rail .source19{font-size:9px}}
+
+.fs13 .sources18{display:flex;gap:8px;overflow-x:auto;flex:none;padding:2px 0}
+.fs13 .slot22{position:relative;flex:0 0 var(--slot);width:var(--slot);min-width:0;--slot:clamp(100px,9cqw,136px)}
+.fs13 .slot22 .remove22{position:absolute;top:4px;right:4px;width:24px;min-height:24px;height:24px;padding:0;border-radius:50%;background:#101315cf;color:white}
+.fs13 .slot22 .remove22:hover{background:#863d3d}
+.fs13 button.tile18{width:100%;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:clamp(60px,10vh,108px) auto;gap:0;padding:0;overflow:hidden;background:#272b2e;color:#c5cace}
+.fs13 .tile18 .preview18{background:#101214;overflow:hidden;position:relative;width:100%;height:100%}
+.fs13 .preview18 img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.fs13 .tile18 .pick18{padding:5px 4px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fs13 .tile18:hover{background:#34383a}
+.fs13 .tile18[aria-pressed=true]{color:var(--mint);background:#294b40}
+
+
+
+@container fest (max-width:939px){.fs13 .slot22{--slot:86px}.fs13 button.tile18{grid-template-rows:64px auto}.fs13 .tile18 .pick18{font-size:11px;padding:5px 3px}.fs13 .sources18{gap:5px}}
+`
     const styles13 = `.fs13{--mint:#a4e7cd;--base:#17191b;--panel:#222528;--muted:#a9afb4;--soft:#303539;color:#f5f6f7;background:var(--base);height:100%;container:fest / inline-size;font:13px/1.45 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;overflow:auto;scrollbar-width:thin}
 .fs13 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#555b60 transparent}
 .fs13 button{font:inherit;cursor:pointer;background:transparent;color:inherit;border:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:6px 10px}
@@ -428,7 +448,7 @@ window.__ModuleLoader__.load({
 .fs13 .cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fs13 .title{font-size:18px;font-weight:600;letter-spacing:-.4px}
 .fs13 small,.fs13 .meta{font-size:12px;color:var(--muted)}
-.fs13 .top button:not(.switch button){width:32px;padding:0;background:#ffffff07!important}
+.fs13 .top button{width:32px;padding:0;background:#ffffff07!important}
 .fs13 .rail{display:flex;flex-direction:column;gap:10px;overflow:auto;padding-right:2px;min-height:0}
 .fs13 .caption{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:1.35px;font-weight:600}
 .fs13 .tile{position:relative;flex:none;border-radius:10px;overflow:hidden;background:var(--panel)}
@@ -440,8 +460,8 @@ window.__ModuleLoader__.load({
 .fs13 .tile .tick{padding:0;position:absolute;left:6px;top:6px;min-height:25px;width:25px;background:#121518b8;color:#fff;border-radius:6px}
 .fs13 .tile .tick[aria-pressed=true]{color:#102b25;background:var(--mint)}
 .fs13 .viewer{min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
-.fs13 .switch{background:#101214;padding:3px;border-radius:10px;gap:2px}
-.fs13 .switch button{min-height:28px;font-size:12px;padding:4px 11px;color:#bec4c7}
+
+
 .fs13 button.on{background:#383d41;color:white}
 .fs13 .frame{position:relative;overflow:hidden;flex:1;display:grid;place-items:center;min-height:145px;background:#0d0f11;border-radius:12px;isolation:isolate}
 .fs13 .frame img{position:absolute;height:100%;width:100%;inset:0;object-fit:contain;user-select:none}
@@ -465,10 +485,10 @@ window.__ModuleLoader__.load({
 .fs13 .target{font-size:13px;font-weight:600;overflow-wrap:anywhere;max-height:64px;overflow:auto}
 .fs13 .desk .accent{color:var(--mint)}
 .fs13 .wide{display:none}
-.fs13 .frame:focus-within .split span{outline:3px solid var(--mint)}.fs13 .pop{position:absolute;right:0;top:42px;width:min(330px,85cqw);z-index:5;max-height:250px;overflow:auto;background:#292d31;box-shadow:0 12px 40px #0007;border-radius:12px;padding:14px}
+.fs13 .frame:has(input:focus-visible) .split span{outline:3px solid var(--mint)}.fs13 .pop{position:absolute;right:0;top:42px;width:min(330px,85cqw);z-index:5;max-height:250px;overflow:auto;background:#292d31;box-shadow:0 12px 40px #0007;border-radius:12px;padding:14px}
 @container fest (min-width:940px){.fs13 .layout{grid-template-columns:124px minmax(0,1fr) clamp(285px,26cqw,350px);grid-template-rows:auto minmax(0,1fr);gap:20px 24px;padding:20px 26px}.fs13 .desk{grid-column:3;gap:16px;align-self:start;padding:19px;max-height:100%;overflow:auto}.fs13 .tasks{flex-direction:column;align-items:stretch;overflow:visible}.fs13 .tasks button{justify-content:start;padding:11px 12px;font-size:13px}.fs13 .wide{display:block}.fs13 .sendline{flex-wrap:wrap;gap:14px}.fs13 .sendline>.grow{flex-basis:100%}.fs13 .sendline .submit{width:100%}.fs13 textarea{min-height:120px;max-height:210px}.fs13 .thumb{height:128px}.fs13 .desk .prompt{padding:12px}.fs13 .versions img{width:44px;height:48px}}
-@container fest (max-width:620px){.fs13 .layout{grid-template-columns:74px minmax(0,1fr);padding:10px;gap:10px}.fs13 .thumb{height:72px}.fs13 .tile .foot{padding:4px 6px}.fs13 .tile .name,.fs13 .optional{display:none}.fs13 .switch button{padding:4px 7px}.fs13 .desk{padding:10px;gap:7px}.fs13 .versions img{width:24px;height:28px}.fs13 .versions button{gap:4px;padding-right:5px}.fs13 .title{font-size:16px}.fs13 .top .line{gap:3px}.fs13 .viewer{gap:7px}.fs13 .sendline .submit{padding:6px 10px}.fs13 .versions{gap:4px}.fs13 .prompt{padding:7px}.fs13 .top .meta{font-size:11px}}
-@container fest (max-width:440px){.fs13 .layout{grid-template-columns:58px minmax(0,1fr);gap:7px;padding:8px}.fs13 .thumb{height:58px}.fs13 .rail{gap:7px}.fs13 .tile .foot{font-size:10px}.fs13 .caption{font-size:10px}.fs13 .versions img{display:none}.fs13 .versions button{padding:4px 7px}.fs13 .switch button{padding:4px 6px;font-size:11px}.fs13 .line{gap:4px}.fs13 .submit svg{display:none}.fs13 .desk{gap:6px}.fs13 .sendline .grow{max-width:calc(100% - 112px)}.fs13 .top .meta{max-width:45cqw}.fs13 .viewer .meta{display:none}}
+@container fest (max-width:620px){.fs13 .layout{grid-template-columns:74px minmax(0,1fr);padding:10px;gap:10px}.fs13 .thumb{height:72px}.fs13 .tile .foot{padding:4px 6px}.fs13 .tile .name,.fs13 .optional{display:none}.fs13 .desk{padding:10px;gap:7px}.fs13 .versions img{width:24px;height:28px}.fs13 .versions button{gap:4px;padding-right:5px}.fs13 .title{font-size:16px}.fs13 .top .line{gap:3px}.fs13 .viewer{gap:7px}.fs13 .sendline .submit{padding:6px 10px}.fs13 .versions{gap:4px}.fs13 .prompt{padding:7px}.fs13 .top .meta{font-size:11px}}
+@container fest (max-width:440px){.fs13 .layout{grid-template-columns:58px minmax(0,1fr);gap:7px;padding:8px}.fs13 .thumb{height:58px}.fs13 .rail{gap:7px}.fs13 .tile .foot{font-size:10px}.fs13 .caption{font-size:10px}.fs13 .versions img{display:none}.fs13 .versions button{padding:4px 7px}.fs13 .line{gap:4px}.fs13 .submit svg{display:none}.fs13 .desk{gap:6px}.fs13 .sendline .grow{max-width:calc(100% - 112px)}.fs13 .top .meta{max-width:45cqw}.fs13 .viewer .meta{display:none}}
 .fs13 .top{position:relative;gap:12px;z-index:3;justify-content:flex-start}
 .fs13 .top>.line:last-child{margin-left:auto}
 .fs13 .identity{gap:14px}
@@ -476,8 +496,8 @@ window.__ModuleLoader__.load({
 .fs13 summary{list-style:none;cursor:pointer;padding:6px 0}
 .fs13 summary:hover,.fs13 .stats[open] summary{color:white}
 .fs13 .summary{position:absolute;top:38px;left:36px;background:#303438;color:white;border-radius:8px;padding:10px 15px;box-shadow:0 6px 25px #0005}
-.fs13 .switch{position:absolute;left:50%;transform:translateX(-50%)}
-.fs13 .identity{max-width:calc(50% - 180px)}
+
+
 .fs13 .tile .foot{position:absolute;bottom:6px;left:6px;border-radius:5px;padding:3px 7px;background:#0d1013bd;color:white;font-size:11px}
 .fs13 .tile.active .foot{background:var(--mint);color:#102d22;font-weight:600}
 .fs13 .tile .tick{left:auto;right:5px;top:5px}
@@ -491,79 +511,44 @@ window.__ModuleLoader__.load({
 .fs13 .split span{width:28px;height:28px}
 .fs13 .target{font-size:14px}
 .fs13 .frame{background:#101214}
+.fs13 .frame .compare26{position:absolute;right:12px;bottom:12px;z-index:2;width:38px;height:38px;padding:0;border-radius:10px;background:#101316db;color:white;box-shadow:0 2px 8px #0003}
+.fs13 .frame .compare26:hover{background:#34393e}
+.fs13 .frame .compare26[aria-checked=true]{background:var(--mint);color:#112d26}
+.fs13 .frame .compare26:focus-visible{outline:2px solid white;outline-offset:2px}
 @container fest (min-width:940px){.fs13 .layout{grid-template-columns:104px minmax(0,1fr) clamp(264px,24cqw,324px);padding:16px 22px;gap:16px 20px}.fs13 .desk{padding:16px;gap:12px}.fs13 .thumb{height:clamp(90px,16vh,142px)}.fs13 .tasks button{font-size:13px;padding:10px 12px}.fs13 .versions img{height:38px;width:34px}}
-@container fest (max-width:719px){.fs13 .top{flex-wrap:wrap;gap:6px}.fs13 .switch{position:static;transform:none;order:4;margin:2px auto 0;flex-basis:100%;justify-content:center;background:transparent}.fs13 .switch button{flex:1}.fs13 .top .identity{max-width:none;gap:10px}.fs13 .tasks{display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:110px}.fs13 .tasks button{padding:6px;font-size:12px;line-height:1.24;height:100%}.fs13 .versions button{font-size:12px}.fs13 .desk{gap:6px}.fs13 .layout{min-height:640px}}
+@container fest (max-width:719px){.fs13 .top{flex-wrap:wrap;gap:6px}.fs13 .top .identity{max-width:none;gap:10px}.fs13 .tasks{display:grid;grid-template-columns:1fr 1fr;gap:5px;max-height:110px}.fs13 .tasks button{padding:6px;font-size:12px;line-height:1.24;height:100%}.fs13 .versions button{font-size:12px}.fs13 .desk{gap:6px}.fs13 .layout{min-height:640px}}
 @container fest (max-width:440px){.fs13 .tile .foot{font-size:10px;bottom:3px;left:3px;padding:1px 5px}.fs13 .tile .tick{right:2px;top:2px;min-height:22px;width:22px}.fs13 .title{font-size:14px}.fs13 .top{gap:4px}.fs13 .target{font-size:13px}.fs13 .tasks button{font-size:11px}.fs13 .versions img{display:block;width:21px;height:26px}.fs13 .versions button{padding:3px 6px;gap:4px}}
 `
+    function sourceOf(photo){return photo?.sourceOriginal?null:(photo?.chosen??null)}
+      function formatSource(current,name) {
+        if(!name)return 'Оригинал'
+        const n = /-v(\d+)\.[^.]+$/i.exec(name)
+        const base=n?'v'+n[1]:'Без номера'
+        const same=current?.variants.filter(v=>{
+          const match=/-v(\d+)\.[^.]+$/i.exec(v.name)
+          return match?.[1]===n?.[1]
+        })||[]
+        return same.length>1 ? base+' · '+name.split('.').pop().toUpperCase() : base
+      }
     function Thumb({sessionId,folder,photo,selected,checked,onSelect,onToggle,revision,busy}) {
-      const {url}=usePhotoUrl(sessionId,folder,photo.name,'original',revision)
-      const title=(checked?'Снять отметку ':'Отметить оригинал ')+photo.id
+      const source=sourceOf(photo)
+      const caption=formatSource(photo,source)
+      const {url}=usePhotoUrl(sessionId,folder,photo.name,source?'result':'original',revision,source||undefined)
+      const title=(checked?'Снять отметку ':'Отметить кадр ')+photo.id
       return h('div',{className:'tile'+(selected?' active':'')},
-        h('button',{className:'photo',disabled:busy,title:'Кадр '+photo.id,'aria-label':'Кадр '+photo.id,'aria-current':selected,onClick:()=>onSelect(photo.name)},
+        h('button',{className:'photo',disabled:busy,title:'Кадр '+photo.id+' · '+caption,'aria-label':'Кадр '+photo.id,'aria-current':selected,onClick:()=>onSelect(photo.name)},
           url?h('img',{className:'thumb',src:url,alt:'Кадр '+photo.id}):h('span',{className:'thumb'}),
-          h('span',{className:'foot'},photo.id)),
+          h('span',{className:'foot'},photo.id,h('span',{className:'source19'},caption))),
         h('button',{className:'tick',disabled:busy,title,'aria-label':title,'aria-pressed':checked,onClick:()=>onToggle(photo.name)},checked?'✓':h('svg',{width:16,height:16,viewBox:'0 0 16 16'},h('rect',{x:2,y:2,width:12,height:12,rx:3,fill:'none',stroke:'currentColor',strokeWidth:1.5}))))
     }
 
-    function VariantChip({sessionId,folder,photo,variant,revision,active,onClick,busy,caption}) {
-      const {url}=usePhotoUrl(sessionId,folder,photo.name,'result',revision,variant.name)
-      return h('button',{className:active?'active':'',title:variant.name+(variant.chosen?' · выбран':''),
-        'aria-pressed':active,disabled:busy,onClick},
-        url&&h('img',{src:url,alt:''}),caption,variant.chosen?h('span',{className:'chosen','aria-label':'Выбрано'},'✓'):null)
-    }
-
-
-    /** Свёрнутая история кадра. */
-    function History({ detail, selected, t }) {
-      const [open, setOpen] = React.useState(false)
-      const entries = (detail.log ?? []).filter(entry =>
-        selected !== undefined && (entry.файл === selected || entry.результат === selected))
-      if (entries.length === 0) {
-        return h('div', { style: { fontSize: 11, color: T.faint } }, t('panel.noHistory'))
-      }
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-        h('button', {
-          type: 'button',
-          onClick: () => setOpen(value => !value),
-          style: ghost({ alignSelf: 'flex-start', fontSize: 11, color: T.quiet, padding: '2px 0' }),
-        }, `${open ? '▾' : '▸'} ${t('panel.history')} · ${entries.length}`),
-        open
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-              entries.map((entry, index) => {
-                const when = new Date(entry.когда)
-                const time = Number.isNaN(when.getTime())
-                  ? ''
-                  : when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-                const what = entry.операция === 'надпись'
-                  ? `${t('panel.logWatermark')} «${entry.текст ?? ''}»`
-                  : (entry.действие === undefined || entry.действие === ''
-                      ? t('panel.logClean')
-                      : entry.действие)
-                const cost = Number(entry.стоимость ?? 0)
-                return h('div', {
-                  key: `${entry.когда}-${index}`,
-                  style: {
-                    display: 'flex', alignItems: 'baseline', gap: 8,
-                    padding: '5px 9px', borderRadius: 8, background: T.surface,
-                    fontSize: 11,
-                  },
-                },
-                h('span', { style: { flex: 'none', color: T.faint, fontVariantNumeric: 'tabular-nums' } }, time),
-                h('span', { style: { flex: 1, color: T.text } }, what),
-                entry.модель === undefined
-                  ? null
-                  : h('span', {
-                      style: {
-                        flex: 'none', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap', color: T.faint,
-                      },
-                      title: entry.модель,
-                    }, String(entry.модель).split('/').pop()),
-                h('span', {
-                  style: { flex: 'none', color: T.quiet, fontVariantNumeric: 'tabular-nums' },
-                }, cost === 0 ? '' : `${cost.toFixed(2)} ₽`))
-              }))
-          : null)
+    function SourceTile({sessionId,folder,photo,revision,name,caption,picked,pick,busy,remove}) {
+      const {url}=usePhotoUrl(sessionId,folder,photo.name,name?'result':'original',revision,name||undefined)
+      const title='В обработку · '+caption
+      return h('div',{className:'slot22'},h('button',{className:'tile18',title,'aria-label':title,'aria-pressed':picked,disabled:busy,onClick:pick},
+        h('span',{className:'preview18'},url&&h('img',{src:url,alt:''})),
+        h('span',{className:'pick18'},picked?'✓ '+caption:caption)),
+        name&&h('button',{type:'button',className:'remove22',disabled:busy,title:'Удалить версию '+caption,'aria-label':'Удалить версию '+caption,onClick:remove},h(Icon,{name:'close',size:14})))
     }
 
     function ModelPicker({ value, t, invoke, onPicked }) {
@@ -731,14 +716,54 @@ window.__ModuleLoader__.load({
       border: 'none', outline: 'none', borderRadius: 10,
     }
 
+    // Совместимость с уже запущенной службой. Платные запросы не повторяем.
+    async function runBatch(invoke,payload,sources,supportsRunSources){
+      if(sources.every(src=>src.base==='original')){
+        return invoke('run',{...payload,base:'original'})
+      }
+      if(supportsRunSources)return invoke('runSources',{...payload,sources})
+      const report={done:[],failed:[],count:sources.length,total:0}
+      for(const [i,src] of sources.entries()){
+        try{
+          const state=await invoke('object',{sessionId:payload.sessionId,folder:payload.folder})
+          const photo=state.photos.find(p=>p.name===src.photo)
+          if(!photo||(src.base==='result'?
+            photo.sourceOriginal||photo.chosen!==src.sourceName:src.sourceName!==photo.name)){
+            report.failed.push({photo:src.photo,message:'Выбор изменился. Проверьте кадр.'})
+            continue
+          }
+          const part=await invoke('run',{...payload,photos:[src.photo],base:src.base,sourceName:src.sourceName})
+          report.done.push(...part.done)
+          report.failed.push(...part.failed)
+          report.total+=Number(part.total||0)
+        }catch(e){
+          report.failed.push({photo:src.photo,message:e.message+' Проверьте журнал перед повтором.'})
+          for(const rest of sources.slice(i+1))report.failed.push({photo:rest.photo,message:'Не отправлен'})
+          break
+        }
+      }
+      return report
+    }
+
+    const shortAction27=new Map([
+      ['Сделать пустым и убранным','Убрать вещи'],['Больше света','Свет'],['Выровнять перспективу','Перспектива'],
+      ['Освободить столешницу','Столешница'],['Убрать вещи с пола','Пол'],['Освободить полки','Полки'],['Убрать флаконы и полотенца','Флаконы и полотенца']
+    ])
     function ObjectBody({ initialPhoto, detail, sessionId, folder, t, invoke, onBack, load, model, setModel, setError: setTopError }) {
-      const ordered=React.useMemo(()=>[...detail.photos].sort((a,b)=>String(a.id).localeCompare(String(b.id),'ru',{numeric:true})),[detail.photos])
+      // В старой службе choose принимает только имя результата.
+      // Указание base:original при отправке поддерживают обе версии.
+      const [originals,setOriginals]=React.useState(()=>new Set())
+      const useOriginal=(name,enabled)=>setOriginals(previous=>{
+        const next=new Set(previous)
+        if(enabled)next.add(name)
+        else next.delete(name)
+        return next
+      })
+      const ordered=React.useMemo(()=>detail.photos.map(p=>originals.has(p.name)?{...p,sourceOriginal:true}:p).sort((a,b)=>String(a.id).localeCompare(String(b.id),'ru',{numeric:true})),[detail.photos,originals])
       const [requested, setSelected] = React.useState(initialPhoto)
       const selected=ordered.find(p=>p.name===requested)?.name??ordered[0]?.name
       React.useEffect(()=>{if(!requested&&selected)setSelected(selected)},[requested,selected])
       const [checked, setChecked] = React.useState(() => new Set())
-      const [showOriginal, setShowOriginal] = React.useState(false)
-      const [preview, setPreview] = React.useState(undefined)
       const [revision, setRevision] = React.useState(0)
       const [busy, setBusy] = React.useState(false)
       const [task, setTask] = React.useState('')
@@ -758,30 +783,25 @@ window.__ModuleLoader__.load({
       }, [invoke, sessionId])
 
       const current = ordered.find(photo => photo.name === selected)
-      const canShowOriginal = current !== undefined && current.variants.length > 0
-      // Что показываем крупно: конкретный вариант, выбранный, либо оригинал.
-      const shownVariant = current?.variants.find(v=>v.name===preview)?.name ?? current?.chosen ?? undefined
-      const version = showOriginal || !canShowOriginal || !shownVariant ? 'original' : 'result'
-      const big = usePhotoUrl(sessionId, folder, selected ?? '', version, revision, shownVariant)
+      const sourceName=sourceOf(current)
+      const version=sourceName?'result':'original'
+      const big=usePhotoUrl(sessionId,folder,selected??'',version,revision,sourceName||undefined)
+      const [compare,setCompare]=React.useState(false)
       // Отмеченные кадры образуют отдельную очередь даже при одной галочке.
       const batch = checked.size > 0
-      const targets = batch ? ordered.filter(p=>checked.has(p.name)).map(p=>p.name) : current ? [current.name] : []
-      const base = batch || version === 'original' ? 'original' : 'result'
-      const tag = name => {
-        if(!name)return 'оригинал'
-        const n = /-v(\d+)\.[^.]+$/i.exec(name)
-        const base=n?'v'+n[1]:'Без номера'
-        const same=current?.variants.filter(v=>{
-          const match=/-v(\d+)\.[^.]+$/i.exec(v.name)
-          return match?.[1]===n?.[1]
-        })||[]
-        return same.length>1 ? base+' · '+name.split('.').pop().toUpperCase() : base
-      }
-      const viewed = version==='original' ? 'оригинал' : tag(shownVariant)
-      const pending = !batch && base==='result' && shownVariant!==current?.chosen
-      const locked = !targets.length || pending || (batch ? checked.size!==targets.length : !big.url || big.failed)
-      const ids = ordered.filter(p=>targets.includes(p.name)).map(p=>p.id).join(', ')
+      const queue=batch?ordered.filter(p=>checked.has(p.name)):current?[current]:[]
+      const targets=queue.map(p=>p.name)
+      const sources=queue.map(p=>({photo:p.name,base:sourceOf(p)?'result':'original',sourceName:sourceOf(p)||p.name}))
+      const base=version
+      const input=big
+      const tag=name=>formatSource(current,name)
+      const sourceLabel=sourceName?tag(sourceName):'Оригинал'
+      const locked=!targets.length||(batch?checked.size!==targets.length:!input.url||input.failed)
+      const ids=current?.id
+      const field=React.useRef(null)
       const label = batch ? 'Отправить × '+targets.length : 'Отправить'
+      const needsTask=!task.trim()
+      const buttonText=busy?'В работе…':!targets.length?'Выберите кадр':locked?(batch?'Проверьте отметки':input.failed?'Фото недоступно':'Загрузка…'):needsTask?'Задать правку':label
       const compact = {fontSize:12, padding:'6px 10px',borderRadius:8}
       const control = (text, click, active=false) => h('button',{type:'button', disabled:busy, onClick:click,
         style:ghost({...compact,background:active?T.text:T.surface,color:active?T.surface:T.text})},text)
@@ -793,32 +813,43 @@ window.__ModuleLoader__.load({
         return next
       })
 
-      const chooseVariant = React.useCallback(async (variant) => {
-        if(busy || batch)return
+      const chooseVariant = async (variant) => {
+        if(busy||!current)return
+        if(variant===sourceName)return
         setBusy(true);setError(undefined)
         try {
-          await invoke('choose', { sessionId, folder, photo: selected, variant })
-          await load()
-          setPreview(variant)
-          setRevision(value => value + 1)
+          if(variant===null&&!detail.supportsChooseOriginal){
+            useOriginal(selected,true)
+          }else{
+            await invoke('choose',{sessionId,folder,photo:selected,
+              ...(variant===null?{base:'original'}:{base:'result',variant})})
+            await load(true)
+            useOriginal(selected,false)
+          }
+          if(!variant)setCompare(false)
+          setReport(undefined)
         } catch(e){setError(e.message)} finally {setBusy(false)}
-      }, [invoke, sessionId, folder, selected, load, batch, busy])
+      }
 
       const send = async () => {
         if (busy || locked || task.trim() === '' || targets.length === 0) return
         setBusy(true)
         setReport(undefined)
         try {
-          const result = await invoke('run', {
-            sessionId, folder, photos: targets, task: task.trim(), model,
-            base,
-          })
+          const payload={sessionId,folder,photos:targets,task:task.trim(),model}
+          const result=batch
+            ?await runBatch(invoke,payload,sources,detail.supportsRunSources===true&&!targets.some(n=>originals.has(n)))
+            :await invoke('run',{...payload,base,sourceName:sourceName||selected})
           setReport(result)
           await load()
+          setOriginals(previous=>{
+            const next=new Set(previous)
+            for(const item of result.done??[])next.delete(typeof item==='string'?item:item.photo)
+            return next
+          })
           setRevision(value => value + 1)
-          setChecked(new Set())
-          setShowOriginal(false)
-          setPreview(undefined)
+          setChecked(new Set(batch?result.failed.map(f=>f.photo).filter(n=>targets.includes(n)):[]))
+          setCompare(false)
         } catch (failure) {
           setReport({ failed: [{ photo: '', message: failure.message }], done: [], total: 0, count: targets.length })
         } finally {
@@ -833,24 +864,58 @@ window.__ModuleLoader__.load({
         } catch { /* окно само не покажет ошибку */ }
       }
 
-      const [compare,setCompare]=React.useState(true)
+      const [bin,setBin]=React.useState(null)
+      const trash=detail.trash??[]
+      const moveVariant=async(p,variant,restore=false)=>{
+        if(busy)return
+        setBusy(true);setError(undefined)
+        try{
+          await invoke(restore?'restoreVariant':'trashVariant',{sessionId,folder,photo:p.name,variant})
+          if(!restore&&sourceName===variant)setCompare(false)
+          await load(true)
+          setReport(undefined)
+        }catch(e){setError(e.message)}finally{setBusy(false);setBin(null)}
+      }
+      const movePhoto=async(p,restore)=>{
+        if(busy)return
+        setBusy(true);setError(undefined)
+        try{
+          await invoke(restore?'restorePhoto':'trashPhoto',{sessionId,folder,photo:p.name})
+          const i=ordered.indexOf(p)
+          setSelected(restore?p.name:(ordered[i+1]??ordered[i-1])?.name)
+          setCompare(false);setReport(undefined)
+          await load();setRevision(n=>n+1)
+        }catch(e){setError(e.message)}finally{setBusy(false);setBin(null)}
+      }
       const [pos,setPos]=React.useState(48)
       const comparing=compare&&version==='result'
       const before=usePhotoUrl(sessionId,folder,comparing?selected:'','original',revision)
-      const mode=(text,active,original,split)=>h('button',{className:active?'on':'','aria-pressed':active,
-        disabled:busy,onClick:()=>{if(!original&&!shownVariant)setPreview(current.variants[0].name);setShowOriginal(original);setCompare(split)}},text)
       const frame=h('div',{className:'frame'},
         !current?t('panel.noPhotos'):big.failed?'Не удалось открыть фото':!big.url?t('panel.loading'):
           h(React.Fragment,null,h('img',{src:big.url,alt:'Фото '+current.id}),
+            sourceName&&h('button',{className:'compare26',type:'button',role:'switch','aria-checked':comparing,
+              'aria-label':'Сравнить с оригиналом',title:'Сравнить с оригиналом',onClick:()=>setCompare(value=>!value)},
+              h('svg',{width:22,height:22,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round','aria-hidden':true},
+                h('rect',{x:3,y:5,width:18,height:14,rx:3}),
+                h('path',{d:'M12 2v20'}),
+                h('path',{d:'M5 8a1 1 0 0 1 1-1h4v10H6a1 1 0 0 1-1-1Z',fill:'currentColor',stroke:'none'}))),
+
             comparing&&(before.failed?'':before.url&&h(React.Fragment,null,
               h('img',{src:before.url,alt:'Оригинал',style:{clipPath:'inset(0 '+(100-pos)+'% 0 0)'}}),
               h('span',{className:'badge',style:{left:12}},'До'),h('span',{className:'badge',style:{right:12}},'После'),
               h('div',{className:'split',style:{left:pos+'%'}},h('span',null,'↔')),
               h('input',{type:'range',min:0,max:100,value:pos,'aria-label':'Граница сравнения',onChange:e=>setPos(Number(e.target.value))}))),
             comparing&&!before.url&&h('span',{className:'badge'},before.failed?'Оригинал недоступен':t('panel.loading'))))
-      return h('div',{className:'fs13'},
-        h('style',null,styles13),
-        h('div',{className:'layout'},
+      return h('div',{className:'fs13',style:{position:'relative'}},
+        h('style',null,styles13+look17+sources18),
+        bin&&h('div',{className:'veil17',onKeyDown:e=>{if(e.key==='Escape'&&!busy)setBin(null)}},
+          h('div',{className:'box17',role:'dialog','aria-modal':true,'aria-label':'Корзина'},
+            h('div',{className:'line spread'},h('strong',null,bin==='list'?'Корзина':'Удалить кадр '+bin.id+'?'),
+              h('button',{autoFocus:true,disabled:busy,onClick:()=>setBin(null)},bin==='list'?'Закрыть':'Отмена')),
+            bin==='list'?trash.map(p=>h('p',{key:JSON.stringify([p.name,p.variant]),className:'line spread'},h('span',{title:p.variant},'Кадр '+p.id+(p.variant?' · '+formatSource(null,p.variant)+' · '+p.variant.split('.').pop().toUpperCase():'')),h('button',{disabled:busy,onClick:()=>p.variant?moveVariant(p,p.variant,true):movePhoto(p,true)},'Восстановить'))):
+            h(React.Fragment,null,h('p',null,'Оригинал и все версии переместятся в корзину объекта. Файлы останутся на диске.'),
+              h('button',{className:'danger17',disabled:busy,onClick:()=>movePhoto(bin,false)},'В корзину')))),
+        h('div',{className:'layout',inert:bin?'':undefined},
           h('div',{className:'top line spread'},
             h(IconButton,{name:'back',label:t('panel.back'),onClick:onBack}),
             h('div',{className:'identity grow line'},
@@ -862,41 +927,42 @@ window.__ModuleLoader__.load({
                   h('div',null,'Генерации · '+detail.tally['генераций']),
                   detail.price&&h('div',null,'Принято · '+detail.price.accepted),
                   detail.price&&h('div',null,'За принятый кадр · '+(detail.price.pricePerAccepted==null?'—':Number(detail.price.pricePerAccepted).toFixed(2).replace('.',',')+' ₽'))))),
-            canShowOriginal&&h('div',{className:'switch line'},
-              mode('Оригинал',version==='original',true,false),mode('Сравнить',comparing,false,true),
-              mode('Результат',version==='result'&&!compare,false,false)),
             h('div',{className:'line'},
               h(PhotoUploader,{sessionId,folder,t,invoke,busy,setBusy,setError,onUploaded:async()=>{await load();setRevision(x=>x+1)}}),
               h(IconButton,{name:'folder',label:t('panel.openFolder'),onClick:async()=>{try{await invoke('openFolder',{sessionId,folder})}catch(e){setError(e.message)}}}),
               h(IconButton,{name:'refresh',label:t('panel.refresh'),onClick:load}))),
-          h('aside',{className:'rail','aria-label':'Кадры'},
+          h('aside',{className:'rail','aria-label':'Кадры'},trash.length>0&&h('button',{className:'trash17',title:'Корзина',disabled:busy||batch,onClick:()=>setBin('list')},h(Icon,{name:'trash'}),trash.length),
             
             ordered.map(photo=>h(Thumb,{key:photo.name,sessionId,folder,revision,photo,busy,selected:selected===photo.name,
-              checked:checked.has(photo.name),onToggle:toggle,onSelect:name=>{setPreview(undefined);setShowOriginal(false);setSelected(name);setReport(undefined);setError(undefined)}}))),
+              checked:checked.has(photo.name),onToggle:toggle,onSelect:name=>{if(!sourceOf(ordered.find(p=>p.name===name)))setCompare(false);setSelected(name);setReport(undefined);setError(undefined)}}))),
           h('section',{className:'viewer'},
             frame,
-            canShowOriginal&&h('div',{className:'versions line','aria-label':'Версии'},
-              current.variants.map(variant=>h(VariantChip,{key:variant.name,sessionId,folder,photo:current,revision,variant,busy,
-                caption:tag(variant.name),active:version==='result'&&variant.name===shownVariant,
-                onClick:()=>{setPreview(variant.name);setShowOriginal(false);setReport(undefined)}})))),
+            current&&h('div',{className:'sources18',key:current.name,'aria-label':'Источник обработки'},
+              [null,...current.variants.map(v=>v.name)].map(name=>h(SourceTile,{
+                key:name||'original',sessionId,folder,photo:current,revision,name,busy,
+                caption:name?tag(name):'Оригинал',picked:name===sourceName,
+                remove:()=>moveVariant(current,name),pick:()=>chooseVariant(name)})))),
           h('section',{className:'desk'},
             h('div',{className:'line spread',role:'status'},
-              h('div',{className:'target'},batch?'Оригиналы × '+targets.length+' · '+ids:pending?'Просмотр '+ids+' · '+viewed:current?'Кадр '+ids+' · '+viewed:'Добавьте фото'),
+              batch?h('div',{className:'target'},'В обработку · '+targets.length):
+                current?h('div',{className:'grow'},
+                  h('div',{className:'target'},ids+' · '+sourceLabel),
+                  input.failed&&h('small',null,'Не удалось загрузить источник')):h('div',null,'Добавьте фото'),
               batch?control('Снять отметки',()=>setChecked(new Set())):
-                h(IconButton,{name:'edit',label:t('panel.actionsTitle'),onClick:()=>setEditingActions(true)})),
-            pending&&h('div',{className:'line'},control('Выбрать '+tag(shownVariant),()=>chooseVariant(shownVariant),true),control(current.chosen?'К основе':'К оригиналу',()=>setPreview(undefined))),
-            h('div',{className:'tasks'},actions.map(a=>h('button',{key:a.id,title:a.hint,disabled:busy,
-              className:task===a.prompt?'on':'',onClick:()=>setTask(a.prompt)},a.label))),
+                h('div',{className:'line'},h(IconButton,{name:'edit',label:t('panel.actionsTitle'),onClick:()=>setEditingActions(true)}),current&&h(IconButton,{name:'trash',disabled:busy,label:'Удалить кадр '+current.id,onClick:()=>setBin(current)}))),
+            batch&&h('div',{className:'queue19','aria-live':'polite'},queue.map(p=>h('span',{key:p.name},p.id+' · '+formatSource(p,sourceOf(p))))),
+            h('div',{className:'tasks'},actions.map(a=>h('button',{key:a.id,title:a.hint?a.label+' — '+a.hint:a.label,'aria-label':a.label,'aria-pressed':task===a.prompt,disabled:busy,
+              className:task===a.prompt?'on':'',onClick:()=>setTask(a.prompt)},shortAction27.get(a.label)??a.label))),
             h('div',{className:'prompt'},
-              h('textarea',{rows:2,'aria-label':'Задание',value:task,disabled:busy,placeholder:'Что изменить на фото?',
+              h('textarea',{ref:field,rows:2,'aria-label':'Задание',value:task,disabled:busy,placeholder:'Выберите действие выше или опишите правку',
                 onChange:e=>setTask(e.target.value),onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}),
               h('div',{className:'line sendline'},
                 h('div',{className:'grow'},h(ModelPicker,{value:model,t,invoke,onPicked:setModel})),
-                h('button',{className:'submit',title:label,disabled:busy||locked||!task.trim(),onClick:send},busy?'В работе…':label))),
+                h('button',{type:'button',className:'submit',title:buttonText,disabled:busy||locked,onClick:needsTask?()=>field.current?.focus():send},buttonText))),
             error&&h('div',{role:'alert'},error),
             report&&h('div',{role:'status'},'Готово '+ (report.done?.length??0) +' из '+report.count+' · '+Number(report.total||0).toFixed(2)+' ₽',
               (report.failed||[]).map((item,i)=>h('div',{key:i,role:'alert'},item.photo+' '+item.message))),
-            current&&detail.log?.some(e=>e.файл===selected||e.результат===selected)&&h('div',{style:{maxHeight:100,overflow:'auto'}},h(History,{key:selected,detail,selected,t})))),
+          )),
         editingActions&&h(ActionsEditor,{actions,t,onSave:saveActions,onClose:()=>setEditingActions(false)}))
     }
 
@@ -907,7 +973,7 @@ window.__ModuleLoader__.load({
       const [model, setModel] = React.useState(undefined)
       const alive = React.useRef(true)
 
-      const load = React.useCallback(async () => {
+      const load = React.useCallback(async (verify=false) => {
         try {
           const value = await invoke('object', { sessionId, folder })
           if (!alive.current) return
@@ -916,6 +982,7 @@ window.__ModuleLoader__.load({
           setError(undefined)
         } catch (failure) {
           if (alive.current) setError(failure.message)
+          if(verify===true)throw failure
         }
       }, [invoke, sessionId, folder])
 
@@ -1036,7 +1103,19 @@ window.__ModuleLoader__.load({
         try {
           const value = await invoke('status', { sessionId })
           if (!alive.current) return
-          setState({ phase: 'ready', value })
+          const objects=[...(value.objects??[])]
+          // Совместимость с версией службы без даты в списке.
+          const missing=objects.filter(o=>o.created===undefined)
+          await Promise.all(Array.from({length:Math.min(3,missing.length)},async()=>{
+            while(alive.current&&missing.length){
+              const item=missing.pop()
+              try{item.created=(await invoke('object',{sessionId,folder:item.folder})).created}
+              catch{item.created=null}
+            }
+          }))
+          if(!alive.current)return
+          objects.sort((a,b)=>(Date.parse(b.created)||0)-(Date.parse(a.created)||0)||a.folder.localeCompare(b.folder,'ru',{numeric:true}))
+          setState({phase:'ready',value:{...value,objects}})
           setError(undefined)
         } catch (failure) {
           if (alive.current) setState({ phase: 'error', message: failure.message })
@@ -1068,7 +1147,7 @@ window.__ModuleLoader__.load({
       if (opened !== undefined) {
         return h(ErrorBoundary, null,
           h(ObjectScreen, {
-            sessionId, folder: opened, t, invoke,
+            sessionId, folder: opened, t, invoke, initialPhoto:value.objects.find(item=>item.folder===opened)?.cover,
             onBack: () => { setOpened(undefined); load() },
           }))
       }
@@ -1133,9 +1212,9 @@ window.__ModuleLoader__.load({
         h('div', {
           style: {
             flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 16px 16px',
-            display: 'flex', flexDirection: 'column', gap: 6,
+            display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:2,alignContent:'start',container:'catalog28 / inline-size',
           },
-        },
+        },h('style',null,look17),
         value.objects.length === 0
           ? h('div', { style: { padding: '12px 4px', fontSize: 12, lineHeight: 1.5, color: T.quiet } },
               h('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('panel.empty')),

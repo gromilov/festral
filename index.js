@@ -596,19 +596,21 @@ export class FestralService {
       const photos = await this.photosOf(dir)
       objects.push({
         folder: entry.name,
+        created: typeof card.data['создан']==='string'?card.data['создан']:null,
         path: dir,
         title: text(card.data['название'], entry.name),
         address: text(card.data['адрес'], ''),
         status: text(card.data['статус'], 'черновик'),
         // Первый кадр объекта — для миниатюры в списке.
-        cover: photos.find(photo => photo.name !== undefined)?.name ?? null,
+        cover: (photos.find(p=>p.chosenExplicit)??photos.find(p=>p.variants.length)??photos[0])?.name ?? null,
         photos: photos.length,
-        cleaned: photos.filter(photo => photo.result !== undefined).length,
+        cleaned: photos.filter(photo => photo.variants.length>0).length,
         spent: card.data['счёт']?.стоимость ?? 0,
         generations: card.data['счёт']?.генераций ?? 0,
       })
     }
-    objects.sort((left, right) => left.folder.localeCompare(right.folder, 'ru'))
+    const createdTime=item=>Date.parse(item.created)||0
+    objects.sort((a,b)=>createdTime(b)-createdTime(a)||a.folder.localeCompare(b.folder,'ru',{numeric:true}))
     return { bound: true, root, catalogRoot, objects }
   }
 
@@ -638,7 +640,8 @@ export class FestralService {
     if (card === undefined) {
       throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
     }
-    const photos = await this.photosOf(dir)
+    const allPhotos = await this.photosOf(dir,true)
+    const photos=allPhotos.filter(p=>!p.deletedAt)
     // История по каждому кадру: панель показывает её под фотографией.
     const log = await this.readLog(dir)
     // Цена принятого кадра — честная цифра, а не цена попытки.
@@ -665,6 +668,9 @@ export class FestralService {
       log,
       // Раздельные счётчики: исходники и кадры с вариантами — разные числа.
       counts: { originals: photos.length, withVariants, accepted: accepted.accepted },
+      trash:allPhotos.flatMap(p=>p.deletedAt?[{id:p.id,name:p.name}]:p.removedVariants.map(variant=>({id:p.id,name:p.name,variant}))),
+      supportsRunSources:true,
+      supportsChooseOriginal:true,
       price: accepted,
       photos: photos.map(photo => ({
         id: photo.id,
@@ -677,6 +683,7 @@ export class FestralService {
         chosen: photo.chosen ?? null,
         // Явно ли человек выбрал основу. Панель показывает разницу, чтобы
         // «взято по умолчанию» не выглядело как решение человека.
+        sourceOriginal:photo.sourceOriginal,
         chosenExplicit: photo.chosenExplicit === true,
         marks: photo.marks ?? {},
         // Все варианты генерации — чтобы под кадром было из чего выбирать.
@@ -730,7 +737,7 @@ export class FestralService {
     const path = version === 'result'
       ? (variant === undefined || variant === null
           ? entry.result
-          : join(dir, OUT_DIR, variant))
+          : entry.variants.find(v=>v.name===variant)?.path)
       : entry.original
     if (path === undefined) {
       throw new FestralError('festral/no-result', `У кадра нет результата: ${photo}`)
@@ -756,7 +763,7 @@ export class FestralService {
    * входе был webp или jpg, поэтому сравнение полных имён не находило результат
    * и панель показывала оригинал как необработанный.
    */
-  async photosOf(dir) {
+  async photosOf(dir, includeTrash=false) {
     let originals = await this.namesIn(join(dir, SRC_DIR))
     // Разовая миграция: кадры, добавленные до появления коротких id, получают
     // его по порядку. Имя меняется вместе с вариантами, чтобы пара не рвалась.
@@ -769,7 +776,7 @@ export class FestralService {
     const meta = card?.data['кадры'] ?? {}
     // Имена кадров уже начинаются с короткого id («007-кухня.png»), поэтому id
     // читается из имени и переживает любую пересборку списка.
-    const images = originals.filter(isImage)
+    const images = originals.filter(isImage).filter(n=>includeTrash||!meta[idOf(n)]?.['удалён_когда'])
     return images.map((name, index) => {
       const id = idOf(name) ?? String(index + 1).padStart(3, '0')
       const stem = basename(name, extname(name))
@@ -777,7 +784,7 @@ export class FestralService {
       // Варианты — все файлы, чьё имя начинается с этого id и идёт в папке
       // готовых. Их может быть много: генерации повторяют, и каждый повтор
       // остаётся отдельным вариантом.
-      const variants = finished
+      const allVariants = finished
         .filter(candidate => isImage(candidate) && idOf(candidate) === id)
         .sort()
         .map(candidate => ({
@@ -785,6 +792,9 @@ export class FestralService {
           path: join(dir, OUT_DIR, candidate),
           selected: own['выбран'] === candidate,
         }))
+      const hidden=own['удалённые_версии']??{}
+      const variants=allVariants.filter(v=>!hidden[v.name])
+      const removedVariants=allVariants.filter(v=>hidden[v.name]).map(v=>v.name)
       // Выбор бывает двух видов, и их нельзя путать:
       //  - `выбран` — человек нажал «Выбрать», это его решение;
       //  - `по умолчанию` — вариантов несколько, а выбора нет, поэтому берём
@@ -801,15 +811,17 @@ export class FestralService {
         }
         return number(left.name) - number(right.name)
       }).at(-1)?.name
-      const chosen = explicit ?? newest
+      const chosen = explicit ?? (own['основа']==='оригинал'?undefined:newest)
       return {
         id,
         name,
         stem,
+        removedVariants,deletedAt:own['удалён_когда'],
         title: titleOf(name),
         original: join(dir, SRC_DIR, name),
         variants,
         chosen,
+        sourceOriginal:own['основа'] === 'оригинал',
         chosenExplicit: explicit !== undefined,
         result: chosen === undefined ? undefined : join(dir, OUT_DIR, chosen),
         resultName: chosen,
@@ -1146,13 +1158,12 @@ export class FestralService {
       if (card !== undefined) {
         const frames = card.data['кадры']?.[id]
         if (frames !== undefined) {
-          const chosen = frames['выбран']
-          const moved = moving.find(item => item.from === chosen)
-          if (moved !== undefined) {
-            frames['выбран'] = moved.to
-            card.data['кадры'][id] = frames
-            await this.writeCard(dir, card.data, card.body)
+          const names=new Map(moving.map(m=>[m.from,m.to]))
+          if(names.has(frames['выбран']))frames['выбран']=names.get(frames['выбран'])
+          for(const key of ['удалённые_версии','оценки']){
+            if(frames[key])frames[key]=Object.fromEntries(Object.entries(frames[key]).map(([n,value])=>[names.get(n)??n,value]))
           }
+          await this.writeCard(dir,card.data,card.body)
         }
       }
     }
@@ -1165,7 +1176,7 @@ export class FestralService {
     if (card === undefined) return undefined
     const photos = await this.photosOf(dir)
     card.data['фото'] = photos.length
-    card.data['очищено'] = photos.filter(photo => photo.result !== undefined).length
+    card.data['очищено'] = photos.filter(photo => photo.variants.length>0).length
     await writeFile(join(dir, CARD_FILE), buildCard(card.data, card.body), 'utf8')
     return card
   }
@@ -1253,6 +1264,9 @@ export class FestralService {
     if (entry === undefined) {
       throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
     }
+    if(options.sourceName!==undefined && (options.base==='result'?
+      entry.sourceOriginal||!entry.chosen||entry.chosen!==options.sourceName:
+      entry.name!==options.sourceName||(options.verifySource&&!entry.sourceOriginal&&entry.chosen)))throw new FestralError('festral/stale-source','Источник изменился. Обновите кадр и проверьте выбор.')
     const base = options.base === 'result' ? entry.result : entry.original
     if (base === undefined) {
       throw new FestralError(
@@ -1352,11 +1366,11 @@ export class FestralService {
       card.data['модель'] = model
       // Свежий вариант сразу становится выбранным: человек ждёт увидеть результат.
       const frames = card.data['кадры'] ?? {}
-      frames[id] = { ...(frames[id] ?? {}), 'выбран': outputName }
+      frames[id] = { ...(frames[id] ?? {}), 'основа':'вариант', 'выбран': outputName }
       card.data['кадры'] = frames
       const fresh = await this.photosOf(dir)
       card.data['фото'] = fresh.length
-      card.data['очищено'] = fresh.filter(photo => photo.result !== undefined).length
+      card.data['очищено'] = fresh.filter(photo => photo.variants.length>0).length
       await this.writeCard(dir, card.data, card.body)
     }
     // Журнал: что именно сделали с кадром, чем и за сколько.
@@ -1366,6 +1380,7 @@ export class FestralService {
       задание: task,
       файл: photo,
       вариант: outputName,
+      файл_основы: basename(original),
       основа: options.base === 'result' ? 'вариант' : 'оригинал',
       модель: model,
       стоимость: cost,
@@ -1395,6 +1410,58 @@ export class FestralService {
    * @param variant - имя выбранного варианта.
    * @returns подтверждение.
    */
+  async setVariantTrash(sessionId,folder,photo,variant,removed) {
+    const root=this.workspaceOf(sessionId)
+    const dir=inside(root,join(root,folder))
+    const photos=await this.photosOf(dir)
+    const entry=photos.find(p=>p.name===photo)
+    if(!entry||photos.filter(p=>p.id===entry.id).length!==1||
+       !(removed?entry.variants.some(v=>v.name===variant):entry.removedVariants.includes(variant)))
+      throw new FestralError('festral/no-variant','Версия недоступна. Обновите кадр.')
+    const card=await this.readObjectAt(dir)
+    if(!card)throw Error('Объект не найден')
+    const frames=card.data['кадры']??={}
+    const row=frames[entry.id]??={}
+    const hidden=row['удалённые_версии']??={}
+    if(removed){
+      hidden[variant]=new Date().toISOString()
+      if(entry.chosen===variant){
+        row['основа']='оригинал'
+        delete row['выбран']
+        delete row['выбран_когда']
+      }
+    }else{
+      delete hidden[variant]
+      if(!Object.keys(hidden).length)delete row['удалённые_версии']
+      if(!entry.chosen)row['основа']='оригинал'
+      else if(!entry.chosenExplicit)row['выбран']=entry.chosen
+    }
+    card.data['очищено']=photos.filter(p=>p===entry?(!removed||p.variants.length>1):p.variants.length).length
+    await this.writeCard(dir,card.data,card.body)
+    return {removed}
+  }
+
+  async setPhotoTrash(sessionId,folder,photo,removed) {
+    const root=this.workspaceOf(sessionId)
+    const dir=inside(root,join(root,folder))
+    const all=await this.photosOf(dir,true)
+    const entry=all.find(p=>p.name===photo)
+    if(!entry||all.filter(p=>p.id===entry.id).length!==1)throw Error('Кадр отсутствует или номер повторяется')
+    const card=await this.readObjectAt(dir)
+    if(!card)throw Error('Объект не найден')
+    const frames=card.data['кадры']??={}
+    const row=frames[entry.id]??={}
+    if(removed)row['удалён_когда']=new Date().toISOString()
+    else delete row['удалён_когда']
+    if(!Object.keys(row).length)delete frames[entry.id]
+    if(!Object.keys(frames).length)delete card.data['кадры']
+    const visible=all.filter(p=>!frames[p.id]?.['удалён_когда'])
+    card.data['фото']=visible.length
+    card.data['очищено']=visible.filter(p=>p.variants.length).length
+    await this.writeCard(dir,card.data,card.body)
+    return {removed}
+  }
+
   async chooseVariant(sessionId, folder, photo, variant) {
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
@@ -1407,11 +1474,13 @@ export class FestralService {
       throw new FestralError('festral/no-id', `У кадра нет короткого id: ${photo}`)
     }
     const finished = await this.namesIn(join(dir, OUT_DIR))
-    if (!finished.includes(variant)) {
+    if (!(await this.namesIn(join(dir,SRC_DIR))).includes(photo)||!isImage(photo))throw Error('Кадр отсутствует')
+    if (variant!==null&&(card.data['кадры']?.[id]?.['удалённые_версии']?.[variant]||!finished.includes(variant)||!isImage(variant)||idOf(variant)!==id)) {
       throw new FestralError('festral/no-variant', `Вариант не найден: ${variant}`)
     }
     const frames = card.data['кадры'] ?? {}
-    frames[id] = { ...(frames[id] ?? {}), 'выбран': variant, 'выбран_когда': new Date().toISOString() }
+    frames[id] = { ...(frames[id] ?? {}), 'основа':variant===null?'оригинал':'вариант',
+      ...(variant===null?{}:{'выбран':variant,'выбран_когда':new Date().toISOString()}) }
     card.data['кадры'] = frames
     await this.writeCard(dir, card.data, card.body)
     return { chosen: variant }
@@ -1463,6 +1532,17 @@ export class FestralService {
    * @param options - сессия, объект, кадры, задание, действие, модель.
    * @returns отчёт по каждому кадру и общая стоимость.
    */
+  async runSources(options) {
+    const {photos,sources}=options
+    if(!Array.isArray(photos)||!Array.isArray(sources)||sources.length!==photos.length||
+       new Set(photos).size!==photos.length||!photos.every((photo,i)=>{
+         const src=sources[i]
+         return src&&src.photo===photo&&typeof src.sourceName==='string'&&src.sourceName.length&&
+           (src.base==='result'||(src.base==='original'&&src.sourceName===photo))
+       }))throw new FestralError('festral/invalid-sources','Проверьте выбранные кадры и версии')
+    return this.runMany(options)
+  }
+
   async runMany(options) {
     const photos = Array.isArray(options.photos) ? options.photos : []
     if (photos.length === 0) {
@@ -1471,8 +1551,9 @@ export class FestralService {
     const done = []
     const failed = []
     let total = 0
-    for (const photo of photos) {
+    for (const [index,photo] of photos.entries()) {
       try {
+        const input=options.sources?.[index]??options
         const result = await this.runAction({
           sessionId: options.sessionId,
           folder: options.folder,
@@ -1480,7 +1561,7 @@ export class FestralService {
           task: options.task,
           action: options.action,
           model: options.model,
-          base: options.base,
+          base: input.base,sourceName:input.sourceName,verifySource:!!options.sources,
         })
         total += result.cost
         done.push({ photo, cost: result.cost, outputName: result.outputName })
@@ -1813,8 +1894,14 @@ async function dispatch(service, request, signal) {
       )
     case 'setModel':
       return service.setModel(request.sessionId, request.folder, request.model)
+    case 'trashVariant':
+    case 'restoreVariant':
+      return service.setVariantTrash(request.sessionId,request.folder,request.photo,request.variant,request.method==='trashVariant')
+    case 'trashPhoto':
+    case 'restorePhoto':
+      return service.setPhotoTrash(request.sessionId,request.folder,request.photo,request.method==='trashPhoto')
     case 'choose':
-      return service.chooseVariant(request.sessionId, request.folder, request.photo, request.variant)
+      return service.chooseVariant(request.sessionId, request.folder, request.photo, request.base === 'original' ? null : request.variant)
     case 'mark':
       return service.markVariant(
         request.sessionId, request.folder, request.photo, request.variant, request.marks,
@@ -1827,6 +1914,11 @@ async function dispatch(service, request, signal) {
       return service.uploadPhoto(
         request.sessionId, request.folder, request.name, request.base64,
       )
+    case 'runSources':
+      return service.runSources({
+        sessionId:request.sessionId,folder:request.folder,photos:request.photos,
+        sources:request.sources,task:request.task,model:request.model,
+      })
     case 'run':
       return service.runMany({
         sessionId: request.sessionId,
@@ -1835,7 +1927,7 @@ async function dispatch(service, request, signal) {
         task: request.task,
         action: request.action,
         model: request.model,
-        base: request.base,
+        base: request.base,sourceName:request.sourceName,
       })
     case 'clean':
       return service.runMany({
