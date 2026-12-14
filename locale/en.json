@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "title": "Festral",
+    "description": "A photo desk for a real-estate studio: property objects, frames, room cleanup and code-drawn lettering inside the session workspace.",
+    "detail": "docs/DETAIL.md"
+  },
+  "type.label": "Festral",
+  "guide.title": "Festral objects",
+  "guide.description": "The property catalog of this workspace",
+  "guide.objects": "Object list",
+  "guide.entry": "Bind Festral to this workspace",
+  "guide.bindHint": "This workspace is not bound to Festral yet",
+  "bind.action": "Bind Festral to this workspace",
+  "bind.bound": "Festral is bound",
+  "bind.bindHint": "Bind Festral to this workspace to work with its objects",
+  "bind.unboundHint": "This workspace is not bound to Festral",
+  "bind.binding": "Binding…",
+  "panel.loading": "Reading the catalog…",
+  "panel.empty": "No objects yet",
+  "panel.emptyHint": "Create the first object: a title and address become a folder in the workspace catalog",
+  "panel.error": "The catalog could not be read",
+  "panel.photos": "Photos",
+  "panel.finished": "finished",
+  "panel.address": "Object address",
+  "panel.create": "Create an object",
+  "panel.createHint": "For example: Volkova-42",
+  "panel.cancel": "Cancel",
+  "panel.submit": "Create",
+  "panel.refresh": "Refresh",
+  "panel.unbind": "Unbind"
+}

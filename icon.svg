@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Festral">
+  <rect width="64" height="64" rx="14" fill="#37556E"/>
+  <circle cx="32" cy="27" r="15" fill="none" stroke="#F0EDE8" stroke-width="2.5"/>
+  <path d="M26 20h13M26 20v16M26 27.5h10" stroke="#F0EDE8" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+  <rect x="16" y="46" width="32" height="3" rx="1.5" fill="#E8B872"/>
+</svg>

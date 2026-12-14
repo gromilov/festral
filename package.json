@@ -1,0 +1,48 @@
+{
+  "name": "festral",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Рабочий стол риэлторской фотостудии для DeepSeek Harness: каталог объектов, очистка кадров моделью, надпись кодом, учёт генераций",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gromilov/festral.git"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "real-estate",
+    "photo",
+    "image-editing",
+    "plugin"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

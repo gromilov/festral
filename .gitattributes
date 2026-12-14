@@ -1,0 +1,9 @@
+# Единый перевод строки в репозитории: файлы должны быть одинаковыми
+# на Windows, Linux и macOS, иначе каждая правка превращается в шум.
+* text=auto eol=lf
+
+# Двоичное не трогаем
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary

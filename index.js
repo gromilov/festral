@@ -1,0 +1,2192 @@
+/**
+ * Host-половина «Фестрала»: служба рабочего стола.
+ *
+ * Здесь всё, что требует диска и сети: привязка рабочей области, каталог
+ * объектов, карточка `объект.md`, вызов модели для очистки кадра, нанесение
+ * надписи кодом и учёт генераций. Панель и инструменты агента зовут **эти же**
+ * методы — не свои копии. Это и есть правило «один сервис, две оболочки».
+ *
+ * Диск — источник правды. Состояние восстанавливается из `объект.md` и
+ * содержимого папок, поэтому переустановка плагина ничего не теряет.
+ */
+
+import { readFile, writeFile, mkdir, readdir, stat, copyFile, rm, appendFile, rename } from 'node:fs/promises'
+import { dirname, join, resolve, sep, basename, extname } from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+
+/** Имя папки привязки внутри рабочей области. */
+const BIND_DIR = '.фестрал'
+/** Файл привязки: существует — значит рабочая область привязана. */
+const BIND_FILE = 'привязка.json'
+/** Карточка объекта. */
+const CARD_FILE = 'объект.md'
+/** Папка оригиналов. */
+const SRC_DIR = 'исходники'
+/** Папка готовых кадров. */
+const OUT_DIR = 'готовые'
+/** Журнал операций: что и с каким кадром делали, когда и за сколько. */
+const LOG_FILE = 'журнал.jsonl'
+
+/** Расширения, которые считаем кадрами. */
+const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff'])
+
+/**
+ * Промпт очистки. Жёстко запрещает менять геометрию — это и есть боль клиента.
+ *
+ * Перечисление вещей сделано подробным намеренно: на живом кадре общий список
+ * «убери личные вещи» модель поняла как «тронь только мусор» и оставила на
+ * столе бутылки, банки со специями и посуду. Кухня — худший случай, потому что
+ * там почти всё выглядит «обстановкой», поэтому названы именно предметы.
+ */
+const CLEAN_PROMPT = [
+  'Задача: подготовить фотографию помещения для продажи недвижимости.',
+  'Сделай комнату пустой и убранной, как перед показом покупателю.',
+  'Убери ВСЕ предметы, которые не являются частью самой комнаты:',
+  'бутылки, банки, специи и приправы, посуду, кружки, чайники, кастрюли, сковородки,',
+  'продукты, упаковки, коробки, пакеты, ведро, бытовую химию, полотенца, коврики,',
+  'одежду, обувь, личные вещи, вазы, статуэтки, сувениры, комнатные растения в горшках,',
+  'детские игрушки, книги, бумаги, провода, зарядки, всё мелкое на столешницах и полках.',
+  'Пустые столешницы, подоконники и полки — это правильно и хорошо.',
+  'Оставь на месте только встроенное и крупное: шкафы, плиту, вытяжку, раковину,',
+  'мебель, сантехнику, окна, двери, стены, пол, потолок.',
+  'СТРОГО: не меняй стены, окна, двери, потолок, пол, перспективу, ракурс, освещение',
+  'и пропорции. Не добавляй новых предметов. Не двигай мебель. Не меняй цвета.',
+  'Результат — тот же самый кадр, только без вещей.',
+].join(' ')
+
+/** Ошибка с кодом — панель показывает её человеку, агент читает как результат. */
+class FestralError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'FestralError'
+    this.code = code
+  }
+}
+
+/** Является ли имя файла кадром по расширению. */
+function isImage(name) {
+  return IMAGE_EXT.has(extname(name).toLowerCase())
+}
+
+/** Короткий id кадра — первые три цифры имени. */
+function idOf(name) {
+  const match = /^(\d{3})-/u.exec(name)
+  return match === null ? undefined : match[1]
+}
+
+/** Человеческое название кадра: имя без id и расширения. */
+function titleOf(name) {
+  return basename(name, extname(name)).replace(/^\d{3}-/u, '')
+}
+
+/** Разложить байты в имя файла безопасно для Windows. */
+function safeStem(title) {
+  const clean = String(title ?? '')
+    .replace(/[\\/:*?"<>|]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  return clean === '' ? 'кадр' : clean.slice(0, 60)
+}
+
+/**
+ * Привести значение карточки к строке.
+ *
+ * Карточку правит человек, и поле может оказаться чем угодно: пустым узлом,
+ * числом, списком. Панель рисует строку, поэтому приведение — здесь, а не в
+ * компоненте: иначе один пустой ключ роняет весь экран.
+ * @param value - значение из карточки.
+ * @param fallback - что вернуть, если значения нет.
+ * @returns строка.
+ */
+function text(value, fallback) {
+  if (value === null || value === undefined) return fallback
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  // Объект или список — это не подпись; отдаём запасное значение, а не мусор.
+  return fallback
+}
+
+/**
+ * Загрузить `sharp` из установки DSH.
+ *
+ * Плагин — не часть дерева зависимостей сборки, поэтому прямой `import 'sharp'`
+ * не разрешается. Зато пакет DSH лежит рядом со `sharp`, и `createRequire` от
+ * его манифеста достаёт модуль так же, как это делает сам DSH. Ищем по
+ * `DSH_INSTALL_DIR`, а если его нет — от собственного файла.
+ * @returns конструктор sharp.
+ */
+let sharpPromise
+function loadSharp() {
+  if (sharpPromise !== undefined) return sharpPromise
+  sharpPromise = (async () => {
+    // `sharp` — зависимость DSH, а не плагина: прямой `import 'sharp'` из плагина
+    // не разрешается, потому что плагин живёт junction-ссылкой в профиле.
+    // Зато процесс знает, где лежит установка (`process.resourcesPath`), и там
+    // же лежат её зависимости. Путь строим только от этих фактов.
+    const roots = []
+    if (process.resourcesPath !== undefined) {
+      roots.push(join(process.resourcesPath, 'app.asar', 'dsh', 'node_modules'))
+      roots.push(join(process.resourcesPath, 'app.asar.unpacked', 'dsh', 'node_modules'))
+    }
+    if (process.env.DSH_INSTALL_DIR !== undefined) {
+      roots.push(join(process.env.DSH_INSTALL_DIR, '..', '..', '..'))
+    }
+    let lastError
+    // 1. Разрешение через дерево зависимостей установки.
+    for (const root of roots) {
+      try {
+        const require = createRequire(join(root, 'package.json'))
+        return require('sharp')
+      } catch (error) {
+        lastError = error
+      }
+    }
+    // 2. Прямая загрузка файла модуля: `require` внутри ASAR умеет это лучше,
+    // чем `import` по file-URL.
+    for (const root of roots) {
+      try {
+        const require = createRequire(join(root, 'package.json'))
+        const entry = require.resolve('sharp')
+        return require(entry)
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw new FestralError('festral/no-sharp', `Модуль sharp недоступен: ${lastError?.message ?? 'не найден'}`)
+  })()
+  return sharpPromise
+}
+
+/**
+ * Проверить, что путь лежит внутри корня.
+ * @param root - разрешённый корень рабочей области.
+ * @param candidate - проверяемый абсолютный путь.
+ * @returns тот же путь.
+ * @throws FestralError, если путь выходит за корень.
+ */
+function inside(root, candidate) {
+  const base = resolve(root)
+  const target = resolve(candidate)
+  if (target !== base && !target.startsWith(base + sep)) {
+    throw new FestralError('festral/outside-workspace', `Путь вне рабочей области: ${target}`)
+  }
+  return target
+}
+
+/**
+ * Разобрать плоский YAML-фронтматтер карточки.
+ *
+ * Понимает `ключ: значение`, вложенные отображения по отступу и списки `- `.
+ * Стек отступов, а не эвристика: вложенность восстанавливается точно, иначе
+ * испорченная карточка молча теряет поля.
+ * @param text - содержимое `объект.md`.
+ * @returns разобранные данные и тело заметок.
+ */
+function parseCard(text) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/u.exec(text)
+  if (match === null) return { data: {}, body: text }
+  const [, front, body] = match
+  const data = {}
+  // Стек: [отступ, узел]. Корень открыт на отступе -1.
+  const stack = [[-1, data]]
+  // Ключ с пустым значением: вид узла решает следующая значимая строка.
+  let pending
+  const lines = front.split(/\r?\n/u)
+
+  /** Первая значимая строка после номера, или undefined. */
+  const nextMeaningful = (from) => {
+    for (let index = from; index < lines.length; index += 1) {
+      const candidate = lines[index]
+      if (candidate.trim() === '' || candidate.trimStart().startsWith('#')) continue
+      return candidate
+    }
+    return undefined
+  }
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index]
+    if (rawLine.trim() === '' || rawLine.trimStart().startsWith('#')) continue
+    const indent = rawLine.length - rawLine.trimStart().length
+    const line = rawLine.trim()
+
+    // Элемент списка закрывает ожидание, превращая объявленный узел в массив.
+    if (line.startsWith('- ')) {
+      if (pending !== undefined && indent >= pending.indent) {
+        const list = []
+        pending.parent[pending.key] = list
+        stack.push([pending.indent, list])
+        pending = undefined
+      }
+      const owner = stack[stack.length - 1][1]
+      if (Array.isArray(owner)) owner.push(scalar(line.slice(2).trim()))
+      continue
+    }
+
+    const colon = line.indexOf(':')
+    if (colon === -1) continue
+    const key = line.slice(0, colon).trim()
+    const rawValue = line.slice(colon + 1).trim()
+
+    // Закрываем узлы, чей отступ не меньше текущего.
+    while (stack.length > 1 && stack[stack.length - 1][0] >= indent) stack.pop()
+    const parent = stack[stack.length - 1][1]
+
+    if (rawValue === '') {
+      // Пустое значение — либо начало вложенного узла, либо пустая строка.
+      // Решает следующая строка: глубже по отступу — узел, иначе пустота.
+      const next = nextMeaningful(index + 1)
+      const nextIndent = next === undefined ? -1 : next.length - next.trimStart().length
+      if (next === undefined || nextIndent <= indent) {
+        // Пустое значение: человек написал ключ и не заполнил его.
+        parent[key] = ''
+        pending = undefined
+        continue
+      }
+      pending = { parent, key, indent }
+      parent[key] = {}
+      stack.push([indent, parent[key]])
+      continue
+    }
+    parent[key] = scalar(rawValue)
+    pending = undefined
+  }
+
+  return { data, body: body.trim() }
+}
+
+/**
+ * Вычистить мусор, оставшийся от прежней записи карточки.
+ *
+ * Старый `buildCard` писал вложенные объекты как строку `[object Object]`.
+ * Такая строка уже лежит в файле и сама не исчезнет: при чтении выбрасываем её
+ * вместе с полем, чтобы человек не видел мусор и не путался.
+ * @param data - разобранные данные.
+ * @returns данные без испорченных полей.
+ */
+function dropCorrupted(data) {
+  const junk = '[object Object]'
+  const walk = (node) => {
+    if (node === null || typeof node !== 'object') return node
+    if (Array.isArray(node)) return node.filter(item => item !== junk).map(walk)
+    const clean = {}
+    for (const [key, value] of Object.entries(node)) {
+      if (value === junk) continue
+      clean[key] = walk(value)
+    }
+    return clean
+  }
+  return walk(data)
+}
+
+/** Преобразовать скаляр из текста в значение. */
+function scalar(raw) {
+  if (raw === 'null' || raw === '~') return null
+  if (raw === 'true') return true
+  if (raw === 'false') return false
+  if (raw === '{}') return {}
+  if (raw === '[]') return []
+  if (/^-?\d+$/u.test(raw)) return Number(raw)
+  if (/^-?\d+\.\d+$/u.test(raw)) return Number(raw)
+  if (raw.startsWith('"') && raw.endsWith('"') && raw.length > 1) {
+    return raw.slice(1, -1).replaceAll('\\"', '"').replaceAll('\\\\', '\\')
+  }
+  if (raw.startsWith("'") && raw.endsWith("'") && raw.length > 1) return raw.slice(1, -1)
+  return raw
+}
+
+/**
+ * Собрать карточку обратно в текст.
+ *
+ * Рекурсивно: вложенность пишется отступом, а не `String(объект)`. Раньше
+ * вложенный словарь превращался в `[object Object]` — так молча терялся выбор
+ * варианта, и человек не понимал, почему его решение исчезло после перезапуска.
+ * @param data - данные фронтматтера.
+ * @param body - заметки.
+ * @returns текст `объект.md`.
+ */
+function buildCard(data, body = '') {
+  const lines = ['---']
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue
+    writeNode(lines, key, value, 0)
+  }
+  lines.push('---')
+  if (body !== '') lines.push('', body)
+  return lines.join('\n')
+}
+
+/**
+ * Записать один узел карточки.
+ * @param lines - строки, куда пишем.
+ * @param key - имя поля.
+ * @param value - значение.
+ * @param depth - уровень вложенности.
+ */
+function writeNode(lines, key, value, depth) {
+  const pad = '  '.repeat(depth)
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      lines.push(`${pad}${key}: []`)
+      return
+    }
+    lines.push(`${pad}${key}:`)
+    for (const item of value) {
+      // Элемент-словарь пишется блоком, скаляр — одной строкой.
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+        const entries = Object.entries(item).filter(([, itemValue]) => itemValue !== undefined)
+        if (entries.length === 0) {
+          lines.push(`${pad}  - {}`)
+          continue
+        }
+        const [firstKey, firstValue] = entries[0]
+        if (firstValue === null || typeof firstValue !== 'object') {
+          lines.push(`${pad}  - ${firstKey}: ${formatScalar(firstValue)}`)
+          for (const [restKey, restValue] of entries.slice(1)) {
+            writeNode(lines, restKey, restValue, depth + 2)
+          }
+        } else {
+          lines.push(`${pad}  -`)
+          for (const [itemKey, itemValue] of entries) writeNode(lines, itemKey, itemValue, depth + 2)
+        }
+        continue
+      }
+      lines.push(`${pad}  - ${formatScalar(item)}`)
+    }
+    return
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value).filter(([, childValue]) => childValue !== undefined)
+    if (entries.length === 0) {
+      lines.push(`${pad}${key}: {}`)
+      return
+    }
+    lines.push(`${pad}${key}:`)
+    for (const [childKey, childValue] of entries) writeNode(lines, childKey, childValue, depth + 1)
+    return
+  }
+  lines.push(`${pad}${key}: ${formatScalar(value)}`)
+}
+
+/**
+ * Записать скаляр так, чтобы он читался обратно тем же значением.
+ *
+ * Строка с двоеточием, решёткой или кавычкой ломает разбор, поэтому такие
+ * значения берутся в кавычки и экранируются.
+ * @param value - значение.
+ * @returns текст для записи.
+ */
+function formatScalar(value) {
+  if (value === null) return 'null'
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  const raw = String(value)
+  if (raw === '') return '""'
+  if (/^[\s#"'-]/u.test(raw) || /[:#]/u.test(raw) || raw !== raw.trim()) {
+    return `"${raw.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+  }
+  return raw
+}
+
+/** Свежая карточка нового объекта. */
+function emptyCard(name, address) {
+  return {
+    название: name,
+    адрес: address,
+    статус: 'черновик',
+    создан: new Date().toISOString(),
+    фото: 0,
+    очищено: 0,
+    не_вышло: 0,
+    счёт: { генераций: 0, стоимость: 0, валюта: 'RUB' },
+    модель: '',
+    надпись: {
+      текст: 'ФЕСТРАЛ',
+      подпись: 'АГЕНТСТВО КОММЕРЧЕСКОЙ НЕДВИЖИМОСТИ',
+      угол: 'правый-нижний',
+      размер: 5,
+      прозрачность: 0.85,
+      цвет: '#ffffff',
+    },
+    дальше: ['замена неба', 'выравнивание перспективы', 'HDR', 'пакетная обработка каталога'],
+  }
+}
+
+/**
+ * Быстрые действия по умолчанию.
+ *
+ * Действие — это заготовка задания, а не отдельная функция: текст кнопки
+ * подставляется в поле ввода, дополняется словами человека и уходит в модель.
+ * Поэтому новые действия не требуют кода — только текста.
+ */
+const DEFAULT_ACTIONS = [
+  {
+    id: 'clean',
+    label: 'Сделать пустым и убранным',
+    hint: 'Убрать вещи владельца, оставить помещение пустым',
+    prompt: CLEAN_PROMPT,
+    builtin: true,
+  },
+  {
+    id: 'light',
+    label: 'Больше света',
+    hint: 'Вытянуть тени и сделать кадр светлее',
+    prompt: 'Сделай этот кадр светлее и приятнее для показа: вытяни тени, убери желтизну, сохрани естественные цвета. Не меняй геометрию, мебель, окна и перспективу. Результат — тот же кадр, только светлее.',
+    builtin: true,
+  },
+  {
+    id: 'perspective',
+    label: 'Выровнять перспективу',
+    hint: 'Выпрямить заваливающиеся стены',
+    prompt: 'Выровняй перспективу этого кадра: вертикальные линии стен и мебели должны быть строго вертикальными. Кадрируй минимально, не добавляй новых предметов, не меняй обстановку и цвета. Результат — тот же кадр, только ровнее.',
+    builtin: true,
+  },
+]
+
+/**
+ * Служба рабочего стола.
+ */
+export class FestralService {
+  constructor(ctx, config) {
+    this.ctx = ctx
+    this.config = config
+    /** Очередь заданий по объектам: ключ — абсолютный путь, значение — задача. */
+    this.jobs = new Map()
+  }
+
+  /**
+   * Рабочая папка сессии.
+   * @param sessionId - идентификатор сессии.
+   * @returns абсолютный путь корня.
+   */
+  workspaceOf(sessionId) {
+    const session = this.ctx.sessions.get(sessionId)
+    if (session === undefined) {
+      throw new FestralError('festral/no-session', `Сессия ${sessionId} не найдена`)
+    }
+    const cwd = session.header.cwd
+    if (cwd === undefined || cwd === '') {
+      throw new FestralError('festral/no-workspace', 'У сессии нет рабочей папки')
+    }
+    return cwd
+  }
+
+  /** Путь к папке привязки рабочей области. */
+  bindPath(root) {
+    return join(root, BIND_DIR, BIND_FILE)
+  }
+
+  /**
+   * Состояние привязки рабочей области.
+   * @param root - корень рабочей области.
+   * @returns привязка (с путём каталога) или `undefined`.
+   */
+  async readBinding(root) {
+    const file = this.bindPath(root)
+    try {
+      const text = await readFile(file, 'utf8')
+      const data = JSON.parse(text)
+      // Действия живут в привязке: настроил один раз — работает во всех
+      // объектах этой рабочей области.
+      return {
+        ...data,
+        root,
+        действия: Array.isArray(data['действия']) && data['действия'].length > 0
+          ? data['действия']
+          : DEFAULT_ACTIONS,
+      }
+    } catch (error) {
+      if (error.code === 'ENOENT') return undefined
+      throw new FestralError('festral/bind-unreadable', `Не читается привязка: ${error.message}`)
+    }
+  }
+
+  /**
+   * Сохранить список быстрых действий.
+   * @param root - корень рабочей области.
+   * @param actions - новый список.
+   * @returns сохранённый список.
+   */
+  async writeActions(root, actions) {
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    // Приводим к предсказуемой форме: служба не доверяет форме из браузера.
+    const clean = (Array.isArray(actions) ? actions : [])
+      .map((action, index) => ({
+        id: typeof action.id === 'string' && action.id !== '' ? action.id : `custom-${index}-${Date.now()}`,
+        label: String(action.label ?? '').trim(),
+        hint: String(action.hint ?? '').trim(),
+        prompt: String(action.prompt ?? '').trim(),
+        builtin: action.builtin === true,
+      }))
+      .filter(action => action.label !== '' && action.prompt !== '')
+    const payload = {
+      'версия': binding['версия'] ?? 1,
+      'привязано': binding['привязано'] ?? new Date().toISOString(),
+      'каталог': binding['каталог'] ?? '.',
+      'рабочая_область': binding['рабочая_область'] ?? basename(root),
+      'действия': clean,
+    }
+    await writeFile(this.bindPath(root), JSON.stringify(payload, null, 2) + '\n', 'utf8')
+    return clean
+  }
+
+  /**
+   * Привязать рабочую область.
+   * @param sessionId - сессия, чья папка привязывается.
+   * @returns состояние привязки.
+   */
+  async bind(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const existing = await this.readBinding(root)
+    if (existing !== undefined) return existing
+    const dir = join(root, BIND_DIR)
+    await mkdir(dir, { recursive: true })
+    const binding = {
+      версия: 1,
+      привязано: new Date().toISOString(),
+      каталог: '.',
+      рабочая_область: basename(root),
+      действия: DEFAULT_ACTIONS,
+    }
+    await writeFile(this.bindPath(root), JSON.stringify(binding, null, 2) + '\n', 'utf8')
+    return { ...binding, root }
+  }
+
+  /**
+   * Отвязать рабочую область. Файл привязки удаляется, объекты остаются.
+   * @param sessionId - сессия.
+   * @returns признак, что привязки больше нет.
+   */
+  async unbind(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const file = this.bindPath(root)
+    try {
+      await (await import('node:fs/promises')).rm(file, { force: true })
+    } catch (error) {
+      throw new FestralError('festral/unbind-failed', `Не удалось отвязать: ${error.message}`)
+    }
+    return { bound: false }
+  }
+
+  /**
+   * Каталог объектов для привязанной области.
+   * @param sessionId - сессия.
+   * @returns привязка и список объектов.
+   */
+  async listObjects(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) return { bound: false, root, objects: [] }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const objects = []
+    let entries = []
+    try {
+      entries = await readdir(catalogRoot, { withFileTypes: true })
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith('.') || entry.name === BIND_DIR) continue
+      const dir = join(catalogRoot, entry.name)
+      const card = await this.readObjectAt(dir)
+      if (card === undefined) continue
+      const photos = await this.photosOf(dir)
+      objects.push({
+        folder: entry.name,
+        path: dir,
+        title: text(card.data['название'], entry.name),
+        address: text(card.data['адрес'], ''),
+        status: text(card.data['статус'], 'черновик'),
+        // Первый кадр объекта — для миниатюры в списке.
+        cover: photos.find(photo => photo.name !== undefined)?.name ?? null,
+        photos: photos.length,
+        cleaned: photos.filter(photo => photo.result !== undefined).length,
+        spent: card.data['счёт']?.стоимость ?? 0,
+        generations: card.data['счёт']?.генераций ?? 0,
+      })
+    }
+    objects.sort((left, right) => left.folder.localeCompare(right.folder, 'ru'))
+    return { bound: true, root, catalogRoot, objects }
+  }
+
+  /** Прочитать карточку по папке объекта; `undefined`, если её нет. */
+  async readObjectAt(dir) {
+    try {
+      const text = await readFile(join(dir, CARD_FILE), 'utf8')
+      const card = parseCard(text)
+      // Карточку могла испортить прежняя версия плагина: чистим при чтении.
+      return { data: dropCorrupted(card.data), body: card.body }
+    } catch (error) {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    }
+  }
+
+  /**
+   * Один объект целиком: карточка, кадры, счёт.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @returns данные карточки и состояние кадров.
+   */
+  async objectDetail(sessionId, folder) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const photos = await this.photosOf(dir)
+    // История по каждому кадру: панель показывает её под фотографией.
+    const log = await this.readLog(dir)
+    // Цена принятого кадра — честная цифра, а не цена попытки.
+    const accepted = await this.acceptedPrice(dir)
+    // Сколько исходников и сколько кадров с вариантами — раньше одно число
+    // выдавалось за другое, и карточка врала.
+    const withVariants = photos.filter(photo => photo.variants.length > 0).length
+    // Модель, которая реально будет использована: из карточки либо умолчание.
+    const cardModel = card.data['модель']
+    const effectiveModel = typeof cardModel === 'string' && cardModel.trim() !== ''
+      ? cardModel.trim()
+      : this.config.defaultModel
+    return {
+      folder,
+      path: dir,
+      title: text(card.data['название'], folder),
+      address: text(card.data['адрес'], ''),
+      status: text(card.data['статус'], 'черновик'),
+      created: typeof card.data['создан'] === 'string' ? card.data['создан'] : null,
+      tally: card.data['счёт'] ?? { генераций: 0, стоимость: 0, валюта: 'RUB' },
+      model: effectiveModel,
+      overlay: card.data['надпись'] ?? {},
+      notes: text(card.body, ''),
+      log,
+      // Раздельные счётчики: исходники и кадры с вариантами — разные числа.
+      counts: { originals: photos.length, withVariants, accepted: accepted.accepted },
+      price: accepted,
+      photos: photos.map(photo => ({
+        id: photo.id,
+        name: photo.name,
+        title: photo.title,
+        // В браузер уходят только флаги и имена, а сами байты — отдельным запросом.
+        hasResult: photo.chosen !== undefined,
+        original: photo.original,
+        result: photo.result ?? null,
+        chosen: photo.chosen ?? null,
+        // Явно ли человек выбрал основу. Панель показывает разницу, чтобы
+        // «взято по умолчанию» не выглядело как решение человека.
+        chosenExplicit: photo.chosenExplicit === true,
+        marks: photo.marks ?? {},
+        // Все варианты генерации — чтобы под кадром было из чего выбирать.
+        variants: photo.variants.map(variant => ({
+          name: variant.name,
+          chosen: variant.name === photo.chosen,
+          marks: photo.marks?.[variant.name] ?? {},
+        })),
+      })),
+    }
+  }
+
+  /**
+   * Запомнить выбранную модель в карточке объекта.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param model - идентификатор модели.
+   * @returns сохранённая модель.
+   */
+  async setModel(sessionId, folder, model) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const clean = String(model ?? '').trim()
+    if (clean === '') throw new FestralError('festral/no-model', 'Модель не указана')
+    card.data['модель'] = clean
+    await this.writeCard(dir, card.data, card.body)
+    return { model: clean }
+  }
+
+  /**
+   * Байты кадра для показа в панели.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя файла.
+   * @param version - `original` или `result`.
+   * @returns буфер и тип содержимого.
+   */
+  async photoBytes(sessionId, folder, photo, version, variant) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    if (entry === undefined) {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    // Конкретный вариант, выбранный вариант или оригинал — в этом порядке.
+    const path = version === 'result'
+      ? (variant === undefined || variant === null
+          ? entry.result
+          : join(dir, OUT_DIR, variant))
+      : entry.original
+    if (path === undefined) {
+      throw new FestralError('festral/no-result', `У кадра нет результата: ${photo}`)
+    }
+    // Тип — по расширению НАСТОЯЩЕГО файла: результат может быть png там, где
+    // оригинал был webp, и выдавать его за webp нельзя.
+    const extension = extname(path).toLowerCase()
+    const bytes = await readFile(path)
+    const type = extension === '.jpg' || extension === '.jpeg'
+      ? 'image/jpeg'
+      : extension === '.webp'
+        ? 'image/webp'
+        : extension === '.bmp'
+          ? 'image/bmp'
+          : 'image/png'
+    return { bytes, type }
+  }
+
+  /**
+   * Кадры объекта: имя, оригинал, результат.
+   *
+   * Пара ищется по имени БЕЗ расширения: модель возвращает png даже когда на
+   * входе был webp или jpg, поэтому сравнение полных имён не находило результат
+   * и панель показывала оригинал как необработанный.
+   */
+  async photosOf(dir) {
+    let originals = await this.namesIn(join(dir, SRC_DIR))
+    // Разовая миграция: кадры, добавленные до появления коротких id, получают
+    // его по порядку. Имя меняется вместе с вариантами, чтобы пара не рвалась.
+    if (originals.some(name => isImage(name) && idOf(name) === undefined)) {
+      await this.migrateIds(dir)
+      originals = await this.namesIn(join(dir, SRC_DIR))
+    }
+    const finished = await this.namesIn(join(dir, OUT_DIR))
+    const card = await this.readObjectAt(dir)
+    const meta = card?.data['кадры'] ?? {}
+    // Имена кадров уже начинаются с короткого id («007-кухня.png»), поэтому id
+    // читается из имени и переживает любую пересборку списка.
+    const images = originals.filter(isImage)
+    return images.map((name, index) => {
+      const id = idOf(name) ?? String(index + 1).padStart(3, '0')
+      const stem = basename(name, extname(name))
+      const own = meta[id] ?? {}
+      // Варианты — все файлы, чьё имя начинается с этого id и идёт в папке
+      // готовых. Их может быть много: генерации повторяют, и каждый повтор
+      // остаётся отдельным вариантом.
+      const variants = finished
+        .filter(candidate => isImage(candidate) && idOf(candidate) === id)
+        .sort()
+        .map(candidate => ({
+          name: candidate,
+          path: join(dir, OUT_DIR, candidate),
+          selected: own['выбран'] === candidate,
+        }))
+      // Выбор бывает двух видов, и их нельзя путать:
+      //  - `выбран` — человек нажал «Выбрать», это его решение;
+      //  - `по умолчанию` — вариантов несколько, а выбора нет, поэтому берём
+      //    самый свежий. Иначе обработанный кадр нельзя доработать: панель
+      //    считает, что основа не выбрана, и блокирует отправку.
+      const explicit = typeof own['выбран'] === 'string' && variants.some(item => item.name === own['выбран'])
+        ? own['выбран']
+        : undefined
+      // Свежий — последний по номеру версии, а не по строке: v10 идёт после v2.
+      const newest = [...variants].sort((left, right) => {
+        const number = (name) => {
+          const match = /-v(\d+)\.[^.]+$/iu.exec(name)
+          return match === null ? -1 : Number(match[1])
+        }
+        return number(left.name) - number(right.name)
+      }).at(-1)?.name
+      const chosen = explicit ?? newest
+      return {
+        id,
+        name,
+        stem,
+        title: titleOf(name),
+        original: join(dir, SRC_DIR, name),
+        variants,
+        chosen,
+        chosenExplicit: explicit !== undefined,
+        result: chosen === undefined ? undefined : join(dir, OUT_DIR, chosen),
+        resultName: chosen,
+        marks: own['оценки'] ?? {},
+      }
+    })
+  }
+
+  /**
+   * Дать короткие id кадрам, добавленным до их появления.
+   *
+   * Имя кадра начинается с трёх цифр; старые файлы назывались как попало.
+   * Переименовываем оригинал и все его варианты по одному правилу, чтобы пары
+   * «оригинал → варианты» не развалились. Ошибка переименования одного файла
+   * не мешает остальным.
+   * @param dir - папка объекта.
+   */
+  async migrateIds(dir) {
+    const originals = (await this.namesIn(join(dir, SRC_DIR))).filter(isImage)
+    const finished = (await this.namesIn(join(dir, OUT_DIR))).filter(isImage)
+    let next = 1
+    for (const name of originals) {
+      const existing = idOf(name)
+      if (existing !== undefined) next = Math.max(next, Number(existing) + 1)
+    }
+    for (const name of originals) {
+      if (idOf(name) !== undefined) continue
+      const id = String(next).padStart(3, '0')
+      next += 1
+      const title = safeStem(basename(name, extname(name)))
+      const extension = extname(name).toLowerCase()
+      const target = `${id}-${title}${extension}`
+      try {
+        await rename(join(dir, SRC_DIR, name), join(dir, SRC_DIR, target))
+      } catch {
+        continue
+      }
+      // Варианты старых генераций назывались так же, как оригинал: переносим их
+      // на тот же id, сохраняя номер варианта по порядку.
+      let number = 0
+      for (const variant of finished) {
+        if (basename(variant, extname(variant)) !== basename(name, extname(name))) continue
+        number += 1
+        const suffix = variant === name ? '' : `-v${number}`
+        try {
+          await rename(
+            join(dir, OUT_DIR, variant),
+            join(dir, OUT_DIR, `${id}-${title}${suffix}` + extname(variant).toLowerCase()),
+          )
+        } catch { /* оставляем как есть */ }
+      }
+    }
+  }
+
+  /** Имена файлов в папке; пусто, если папки нет. */
+  async namesIn(dir) {
+    try {
+      const entries = await readdir(dir, { withFileTypes: true })
+      return entries.filter(entry => entry.isFile()).map(entry => entry.name)
+    } catch (error) {
+      if (error.code === 'ENOENT') return []
+      throw error
+    }
+  }
+
+  /**
+   * Дописать одну запись журнала операций.
+   *
+   * Журнал — обычный JSONL рядом с карточкой: одна строка на операцию, только
+   * дописывание. Так видно не только «что сейчас лежит в готовые», но и как
+   * кадр к этому пришёл, сколько раз его чистили и сколько это стоило.
+   * @param dir - папка объекта.
+   * @param entry - запись операции.
+   */
+  async appendLog(dir, entry) {
+    const line = JSON.stringify({
+      когда: new Date().toISOString(),
+      ...entry,
+    }) + '\n'
+    try {
+      await appendFile(join(dir, LOG_FILE), line, 'utf8')
+    } catch (error) {
+      // Журнал не должен валить саму операцию: кадр уже готов, терять его из-за
+      // записи истории нельзя.
+      this.ctx.logger?.warn?.(`festral: журнал не записан: ${error.message}`)
+    }
+  }
+
+  /**
+   * Прочитать журнал объекта, свежие записи первыми.
+   * @param dir - папка объекта.
+   * @param photo - имя кадра; без него — весь журнал.
+   * @returns записи в обратном порядке.
+   */
+  async readLog(dir, photo) {
+    let text
+    try {
+      text = await readFile(join(dir, LOG_FILE), 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return []
+      throw error
+    }
+    const entries = []
+    for (const line of text.split(/\r?\n/u)) {
+      if (line.trim() === '') continue
+      try {
+        entries.push(JSON.parse(line))
+      } catch {
+        // Битая строка не должна прятать остальную историю.
+      }
+    }
+    const filtered = photo === undefined
+      ? entries
+      : entries.filter(entry => entry.файл === photo || entry.результат === photo)
+    return filtered.reverse()
+  }
+
+  /**
+   * Создать объект: папку и карточку.
+   * @param sessionId - сессия.
+   * @param name - название (оно же имя папки).
+   * @param address - адрес.
+   * @returns созданный объект.
+   */
+  async createObject(sessionId, name, address) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const clean = String(name ?? '').trim()
+    if (clean === '') throw new FestralError('festral/bad-name', 'Название объекта пустое')
+    if (/[\\/:*?"<>|]/u.test(clean)) {
+      throw new FestralError('festral/bad-name', 'В названии есть символы, недопустимые в имени папки')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const dir = inside(root, join(catalogRoot, clean))
+    try {
+      await stat(dir)
+      throw new FestralError('festral/exists', `Объект «${clean}» уже есть`)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await mkdir(join(dir, SRC_DIR), { recursive: true })
+    await mkdir(join(dir, OUT_DIR), { recursive: true })
+    const card = emptyCard(clean, String(address ?? '').trim())
+    await writeFile(join(dir, CARD_FILE), buildCard(card, 'Заметки по объекту.'), 'utf8')
+    return { folder: clean, path: dir, title: clean, address: card['адрес'], status: 'черновик' }
+  }
+
+  /**
+   * Добавить фото в объект: скопировать в `исходники/`.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param paths - абсолютные пути к файлам.
+   * @returns добавленные и пропущенные.
+   */
+  async addPhotos(sessionId, folder, paths) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const source = join(dir, SRC_DIR)
+    await mkdir(source, { recursive: true })
+    const existing = await this.namesIn(source)
+    // Следующий свободный id: имена кадров начинаются с трёх цифр, по ним же
+    // находятся варианты. Считаем максимум и добавляем единицу.
+    let next = 1
+    for (const name of existing) {
+      const id = idOf(name)
+      if (id !== undefined) next = Math.max(next, Number(id) + 1)
+    }
+    const added = []
+    const skipped = []
+    for (const path of paths ?? []) {
+      const absolute = resolve(path)
+      if (!isImage(absolute)) {
+        skipped.push({ path: absolute, reason: 'не кадр по расширению' })
+        continue
+      }
+      try {
+        await stat(absolute)
+      } catch {
+        skipped.push({ path: absolute, reason: 'файла нет' })
+        continue
+      }
+      // Имя кадра: короткий id и название из исходного имени файла.
+      const id = String(next).padStart(3, '0')
+      next += 1
+      const title = safeStem(basename(absolute, extname(absolute)))
+      const targetName = `${id}-${title}${extname(absolute).toLowerCase()}`
+      await copyFile(absolute, join(source, targetName))
+      added.push(targetName)
+    }
+    await this.refreshCard(dir)
+    return { added, skipped }
+  }
+
+  /**
+   * Открыть папку объекта в файловом менеджере системы.
+   *
+   * Запуск идёт через службу подпроцессов DSH, а не своим `cmd`: так команда
+   * подчиняется тем же правилам, что и остальная система, и видна в её учёте.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @returns путь, который открыли.
+   */
+  async openFolder(sessionId, folder) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    // На Windows папку открывает explorer, на других системах — свой менеджер.
+    //
+    // `/select,` не используется намеренно: он лишь подсвечивает папку в уже
+    // открытом окне родителя, и если такое окно есть, нового не появляется —
+    // со стороны это выглядит как «кнопка ничего не делает». Открываем саму
+    // папку: проводник показывает её содержимое, и это видно сразу.
+    const argv = process.platform === 'win32'
+      ? ['explorer.exe', dir]
+      : process.platform === 'darwin'
+        ? ['open', dir]
+        : ['xdg-open', dir]
+
+    // Запускаем сами, а не через службу подпроцессов DSH: та держит процесс
+    // в фоне без окна, и «показать в папке» молча ничего не показывает.
+    // Отсоединяем — окно должно жить после ответа службы, а не умирать вместе
+    // с ним. Вывод не нужен: у explorer его нет.
+    // Запускаем через `cmd /c start`, а не напрямую.
+    //
+    // Прямой `spawn` из процесса DSH наследует его оконные флаги, и explorer
+    // открывается без окна — со стороны это «кнопка ничего не делает».
+    // `start` передаёт запуск оболочке Windows, и окно показывается.
+    const { spawn } = await import('node:child_process')
+    try {
+      const child = spawn(
+        process.env.ComSpec ?? 'cmd.exe',
+        ['/c', 'start', '', argv[0], ...argv.slice(1)],
+        {
+          cwd: dir,
+          stdio: 'ignore',
+          detached: true,
+          windowsHide: true,
+        },
+      )
+      child.unref()
+      return { path: dir, argv }
+    } catch (error) {
+      throw new FestralError(
+        'festral/open-failed',
+        `Не удалось открыть папку: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  /**
+   * Добавить кадр из интерфейса: байты приходят прямо из браузера.
+   *
+   * Не полагаемся на путь к файлу на диске — браузер его не отдаёт. Принимаем
+   * содержимое и сами решаем имя по правилу «id-название».
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param name - исходное имя файла из браузера.
+   * @param base64 - содержимое в base64.
+   * @returns имя сохранённого кадра.
+   */
+  async uploadPhoto(sessionId, folder, name, base64) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const source = join(dir, SRC_DIR)
+    await mkdir(source, { recursive: true })
+
+    const original = String(name ?? 'кадр')
+    const extension = extname(original).toLowerCase()
+    if (!IMAGE_EXT.has(extension)) {
+      throw new FestralError('festral/not-image', `Не кадр по расширению: ${original}`)
+    }
+    const bytes = Buffer.from(String(base64 ?? ''), 'base64')
+    if (bytes.length === 0) {
+      throw new FestralError('festral/empty-file', `Пустой файл: ${original}`)
+    }
+
+    // Тот же счётчик, что и при добавлении по путям: id продолжает нумерацию.
+    const existing = await this.namesIn(source)
+    let next = 1
+    for (const item of existing) {
+      const id = idOf(item)
+      if (id !== undefined) next = Math.max(next, Number(id) + 1)
+    }
+    const id = String(next).padStart(3, '0')
+    const title = safeStem(basename(original, extension))
+    const targetName = `${id}-${title}${extension}`
+    await writeFile(join(source, targetName), bytes)
+    await this.refreshCard(dir)
+    return { name: targetName, id, title, bytes: bytes.length }
+  }
+
+  /**
+   * Переименовать кадр: короткий id остаётся, меняется название.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - текущее имя кадра.
+   * @param title - новое название.
+   * @returns новое имя.
+   */
+  async renamePhoto(sessionId, folder, photo, title) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const id = idOf(photo)
+    if (id === undefined) {
+      throw new FestralError('festral/no-id', `У кадра нет короткого id: ${photo}`)
+    }
+    const clean = safeStem(title)
+    const target = `${id}-${clean}${extname(photo).toLowerCase()}`
+
+    if (target !== photo) {
+      await rename(join(dir, SRC_DIR, photo), join(dir, SRC_DIR, target))
+      // Варианты переименовываем вместе с оригиналом, сохраняя НОМЕР версии:
+      // без него v1.png и v2.png получили бы одно имя, и на Windows второй
+      // молча затёр бы первый — кадр исчез бы, а не переименовался.
+      const finished = await this.namesIn(join(dir, OUT_DIR))
+      const moving = []
+      for (const name of finished) {
+        if (idOf(name) !== id) continue
+        const version = /-v(\d+)$/u.exec(basename(name, extname(name)))
+        const suffix = version === null ? '' : `-v${version[1]}`
+        moving.push({
+          from: name,
+          to: `${id}-${clean}${suffix}` + extname(name).toLowerCase(),
+        })
+      }
+      for (const item of moving) {
+        if (item.from === item.to) continue
+        await rename(join(dir, OUT_DIR, item.from), join(dir, OUT_DIR, item.to))
+      }
+      // Выбор варианта в карточке тоже переезжает на новое имя.
+      const card = await this.readObjectAt(dir)
+      if (card !== undefined) {
+        const frames = card.data['кадры']?.[id]
+        if (frames !== undefined) {
+          const chosen = frames['выбран']
+          const moved = moving.find(item => item.from === chosen)
+          if (moved !== undefined) {
+            frames['выбран'] = moved.to
+            card.data['кадры'][id] = frames
+            await this.writeCard(dir, card.data, card.body)
+          }
+        }
+      }
+    }
+    return { name: target }
+  }
+
+  /** Пересчитать счётчики в карточке по состоянию папок. */
+  async refreshCard(dir) {
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) return undefined
+    const photos = await this.photosOf(dir)
+    card.data['фото'] = photos.length
+    card.data['очищено'] = photos.filter(photo => photo.result !== undefined).length
+    await writeFile(join(dir, CARD_FILE), buildCard(card.data, card.body), 'utf8')
+    return card
+  }
+
+  /** Записать карточку. */
+  async writeCard(dir, data, body) {
+    await writeFile(join(dir, CARD_FILE), buildCard(data, body), 'utf8')
+  }
+
+  /**
+   * Ключ RouterAI: сначала окружение, затем хранилище учётных данных DSH.
+   * @returns ключ или `undefined`.
+   */
+  async routerKey() {
+    const fromEnv = process.env[this.config.apiKeyEnv ?? 'ROUTERAI_API_KEY']
+    if (fromEnv !== undefined && fromEnv !== '') return fromEnv
+    const credentials = this.ctx.get('credentials')
+    if (credentials === undefined) return undefined
+    try {
+      const resolved = await credentials.resolve(this.config.apiKeyEnv ?? 'ROUTERAI_API_KEY')
+      return resolved?.value
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Каталог моделей с ценой. Кэшируется на время жизни службы.
+   * @returns модели, умеющие принимать картинку и отдавать картинку.
+   */
+  async models() {
+    if (this.modelCache !== undefined) return this.modelCache
+    const key = await this.routerKey()
+    if (key === undefined) {
+      throw new FestralError('festral/no-key', 'Нет ключа RouterAI: задайте ROUTERAI_API_KEY')
+    }
+    const response = await fetch(`${this.config.baseURL ?? 'https://routerai.ru/api/v1'}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+    })
+    if (!response.ok) {
+      throw new FestralError('festral/models-failed', `Каталог моделей: HTTP ${response.status}`)
+    }
+    const payload = await response.json()
+    const list = []
+    for (const model of payload.data ?? []) {
+      const input = model.architecture?.input_modalities ?? []
+      const output = model.architecture?.output_modalities ?? []
+      if (!input.includes('image') || !output.includes('image')) continue
+      const price = model.pricing?.image_output ?? 0
+      const unit = model.pricing_units?.image_output ?? 'image'
+      list.push({
+        id: model.id,
+        name: model.name ?? model.id,
+        price,
+        unit,
+        // Цена за кадр в рублях: за изображение — как есть, за токен — оценка по
+        // типичному кадру 1290 токенов (замерено на живом вызове).
+        perShot: unit === 'image' ? price : price * 1290,
+      })
+    }
+    list.sort((left, right) => left.perShot - right.perShot)
+    this.modelCache = list
+    return list
+  }
+
+  /**
+   * Выполнить задание моделью над кадром.
+   *
+   * Универсальное действие: текст задания приходит извне. Быстрая кнопка — это
+   * заготовка задания, дополненная полем ввода, а прямой текст в поле работает
+   * без всяких кнопок. Служба не знает, «очистка» это или что-то ещё.
+   * @param options - сессия, объект, кадр, задание, модель.
+   * @returns результат: пути и стоимость.
+   */
+  async runAction(options) {
+    const { sessionId, folder, photo } = options
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+
+    // Что подаём в модель: оригинал либо вариант-основа. Если человек вариантов
+    // ещё не выбирал, основой становится самый свежий — иначе доработать
+    // обработанный кадр невозможно.
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    if (entry === undefined) {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    const base = options.base === 'result' ? entry.result : entry.original
+    if (base === undefined) {
+      throw new FestralError(
+        'festral/no-base',
+        'Нет основы для правки: у кадра нет ни варианта, ни оригинала',
+      )
+    }
+    const original = inside(dir, base)
+
+    // Задание обязательно: пустая инструкция бессмысленна и тратит деньги.
+    const task = String(options.task ?? '').trim()
+    if (task === '') {
+      throw new FestralError('festral/no-task', 'Пустое задание: напишите, что сделать с кадром')
+    }
+
+    // Модель обязательна: без неё провайдер отвечает «model is missing».
+    // Порядок: явный аргумент → карточка объекта → значение по умолчанию.
+    const card = await this.readObjectAt(dir)
+    const chosen = [
+      options.model,
+      card?.data['модель'],
+      this.config.defaultModel,
+    ].find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
+    if (chosen === undefined) {
+      throw new FestralError('festral/no-model', 'Не выбрана модель: укажите её или задайте модель по умолчанию')
+    }
+    const model = chosen.trim()
+
+    const key = await this.routerKey()
+    if (key === undefined) throw new FestralError('festral/no-key', 'Нет ключа RouterAI')
+    let bytes
+    try {
+      bytes = await readFile(original)
+    } catch {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    // MIME по расширению: webp и jpg нельзя выдавать за png — провайдер отвергнет.
+    const extensionOf = extname(photo).slice(1).toLowerCase()
+    const mime = extensionOf === 'jpg' || extensionOf === 'jpeg'
+      ? 'image/jpeg'
+      : extensionOf === 'webp' ? 'image/webp' : extensionOf === 'bmp' ? 'image/bmp' : 'image/png'
+    const dataUri = `data:${mime};base64,${bytes.toString('base64')}`
+    const body = {
+      model,
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: task },
+          { type: 'image_url', image_url: { url: dataUri } },
+        ],
+      }],
+      modalities: ['image', 'text'],
+    }
+    const started = Date.now()
+    const response = await fetch(`${this.config.baseURL ?? 'https://routerai.ru/api/v1'}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      throw new FestralError('festral/model-failed', `Модель ответила HTTP ${response.status}: ${text.slice(0, 300)}`)
+    }
+    const payload = JSON.parse(text)
+    const images = payload.choices?.[0]?.message?.images ?? []
+    const url = images[0]?.image_url?.url ?? ''
+    const comma = url.indexOf(',')
+    if (comma === -1) {
+      throw new FestralError('festral/no-image', 'Модель не вернула кадр')
+    }
+    const outputBase = Buffer.from(url.slice(comma + 1), 'base64')
+    const extension = url.slice(0, comma).includes('jpeg') ? '.jpg' : '.png'
+    const outputDir = join(dir, OUT_DIR)
+    await mkdir(outputDir, { recursive: true })
+    // Варианты не перезаписываются: каждая генерация — новый файл с номером.
+    // Имя начинается с того же короткого id, поэтому все варианты кадра
+    // собираются вместе одним правилом.
+    const id = entry.id
+    const title = safeStem(entry.title)
+    const siblings = (await this.namesIn(outputDir)).filter(name => isImage(name) && idOf(name) === id)
+    let number = siblings.length + 1
+    let outputName = `${id}-${title}-v${number}${extension}`
+    while (siblings.includes(outputName)) {
+      number += 1
+      outputName = `${id}-${title}-v${number}${extension}`
+    }
+    await writeFile(join(outputDir, outputName), outputBase)
+    const cost = payload.usage?.cost ?? 0
+    // Счёт — в карточку, как решил Архитектор: секцией, не отдельным файлом.
+    // Пишем её вместе со свежими счётчиками и НЕ перечитываем с диска: повторное
+    // чтение вернуло бы запись без наших правок и молча потеряло счёт.
+    if (card !== undefined) {
+      const tally = card.data['счёт'] ?? { генераций: 0, стоимость: 0, валюта: 'RUB' }
+      tally['генераций'] = (tally['генераций'] ?? 0) + 1
+      tally['стоимость'] = Math.round(((tally['стоимость'] ?? 0) + cost) * 100) / 100
+      card.data['счёт'] = tally
+      card.data['модель'] = model
+      // Свежий вариант сразу становится выбранным: человек ждёт увидеть результат.
+      const frames = card.data['кадры'] ?? {}
+      frames[id] = { ...(frames[id] ?? {}), 'выбран': outputName }
+      card.data['кадры'] = frames
+      const fresh = await this.photosOf(dir)
+      card.data['фото'] = fresh.length
+      card.data['очищено'] = fresh.filter(photo => photo.result !== undefined).length
+      await this.writeCard(dir, card.data, card.body)
+    }
+    // Журнал: что именно сделали с кадром, чем и за сколько.
+    await this.appendLog(dir, {
+      операция: 'генерация',
+      действие: options.action ?? '',
+      задание: task,
+      файл: photo,
+      вариант: outputName,
+      основа: options.base === 'result' ? 'вариант' : 'оригинал',
+      модель: model,
+      стоимость: cost,
+      мс: Date.now() - started,
+      токены: payload.usage?.completion_tokens ?? null,
+    })
+    return {
+      photo,
+      output: join(outputDir, outputName),
+      outputName,
+      cost,
+      ms: Date.now() - started,
+      usage: payload.usage ?? {},
+    }
+  }
+
+  /**
+   * Отметить кадр как «выбрано для работы».
+   *
+   * Просмотр и выбор — разные вещи, и хранятся отдельно: `выбран` значит
+   * «эту версию берём в работу», а просмотр живёт только в панели и ничего не
+   * записывает. Раньше это было одно поле, и человек не понимал, почему его
+   * выбор изменился сам.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя кадра.
+   * @param variant - имя выбранного варианта.
+   * @returns подтверждение.
+   */
+  async chooseVariant(sessionId, folder, photo, variant) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const id = idOf(photo)
+    if (id === undefined) {
+      throw new FestralError('festral/no-id', `У кадра нет короткого id: ${photo}`)
+    }
+    const finished = await this.namesIn(join(dir, OUT_DIR))
+    if (!finished.includes(variant)) {
+      throw new FestralError('festral/no-variant', `Вариант не найден: ${variant}`)
+    }
+    const frames = card.data['кадры'] ?? {}
+    frames[id] = { ...(frames[id] ?? {}), 'выбран': variant, 'выбран_когда': new Date().toISOString() }
+    card.data['кадры'] = frames
+    await this.writeCard(dir, card.data, card.body)
+    return { chosen: variant }
+  }
+
+  /**
+   * Сохранить оценку варианта человеком.
+   *
+   * Оценка — не украшение: по ней считается цена принятого кадра и видно,
+   * какая модель врёт. Пишется по каждому варианту отдельно.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя кадра.
+   * @param variant - имя варианта.
+   * @param marks - отметки: геометрия, оборудование, убрано, новое, принят.
+   * @returns сохранённая оценка.
+   */
+  async markVariant(sessionId, folder, photo, variant, marks) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const id = idOf(photo)
+    if (id === undefined) {
+      throw new FestralError('festral/no-id', `У кадра нет короткого id: ${photo}`)
+    }
+    const clean = {}
+    for (const key of ['геометрия', 'оборудование', 'убрано', 'новое', 'принят']) {
+      if (marks?.[key] === undefined) continue
+      clean[key] = marks[key] === true
+    }
+    const frames = card.data['кадры'] ?? {}
+    const entry = frames[id] ?? {}
+    entry['оценки'] = { ...(entry['оценки'] ?? {}), [variant]: clean }
+    frames[id] = entry
+    card.data['кадры'] = frames
+    await this.writeCard(dir, card.data, card.body)
+    return { marks: clean }
+  }
+
+  /**
+   * Выполнить одно задание над несколькими кадрами.
+   *
+   * Кадры идут по очереди, а не пачкой: провайдер не любит параллельные
+   * запросы, а человеку важно видеть, какой кадр уже готов. Ошибка одного
+   * кадра не останавливает остальные — она попадает в отчёт.
+   * @param options - сессия, объект, кадры, задание, действие, модель.
+   * @returns отчёт по каждому кадру и общая стоимость.
+   */
+  async runMany(options) {
+    const photos = Array.isArray(options.photos) ? options.photos : []
+    if (photos.length === 0) {
+      throw new FestralError('festral/no-photos', 'Не выбрано ни одного кадра')
+    }
+    const done = []
+    const failed = []
+    let total = 0
+    for (const photo of photos) {
+      try {
+        const result = await this.runAction({
+          sessionId: options.sessionId,
+          folder: options.folder,
+          photo,
+          task: options.task,
+          action: options.action,
+          model: options.model,
+          base: options.base,
+        })
+        total += result.cost
+        done.push({ photo, cost: result.cost, outputName: result.outputName })
+      } catch (error) {
+        failed.push({
+          photo,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    return {
+      done,
+      failed,
+      total: Math.round(total * 100) / 100,
+      count: photos.length,
+    }
+  }
+
+  /**
+   * Цена принятого кадра.
+   *
+   * Дешевизна попытки ничего не значит, если кадр не принят: считаем всю
+   * потраченную сумму и делим на число принятых. Если не принят ни один —
+   * отдаём расход отдельно и ноль в знаменателе, а не бесконечность.
+   * @param dir - папка объекта.
+   * @returns счёт и цена принятого кадра.
+   */
+  async acceptedPrice(dir) {
+    const card = await this.readObjectAt(dir)
+    const tally = card?.data['счёт'] ?? { генераций: 0, стоимость: 0 }
+    const log = await this.readLog(dir)
+    const photos = await this.photosOf(dir)
+    // Принятым считается кадр, у которого человек поставил отметку «принят»
+    // на выбранном варианте.
+    let accepted = 0
+    for (const photo of photos) {
+      if (photo.chosen === undefined) continue
+      const marks = photo.marks?.[photo.chosen]
+      if (marks?.['принят'] === true) accepted += 1
+    }
+    const spent = Number(tally['стоимость'] ?? 0)
+    const attempts = Number(tally['генераций'] ?? 0)
+    return {
+      attempts,
+      spent: Math.round(spent * 100) / 100,
+      accepted,
+      pricePerAccepted: accepted === 0 ? null : Math.round((spent / accepted) * 100) / 100,
+      logEntries: log.length,
+    }
+  }
+
+  /**
+   * Состояние рабочего стола целиком: привязка, объекты, очередь.
+   * @param sessionId - сессия.
+   * @returns сводка для панели.
+   */
+  async status(sessionId) {
+    const listing = await this.listObjects(sessionId)
+    return { ...listing, jobs: [...this.jobs.values()].filter(job => job.sessionId === sessionId) }
+  }
+
+  /**
+   * Нанести надпись на готовый кадр.
+   *
+   * Рисует код, не модель: только так буквы остаются буквами. Размер шрифта
+   * считается от ширины кадра, поэтому пресет одинаково выглядит на телефоне и
+   * на камере. Настройки берутся из карточки, если не переданы явно.
+   * @param options - сессия, объект, кадр, настройки надписи.
+   * @returns путь готового файла.
+   */
+  async applyWatermark(options) {
+    const { sessionId, folder, photo } = options
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Нет карточки объекта в ${folder}`)
+    }
+    // Пресет из карточки — основа; переданные поля его уточняют.
+    const preset = { ...(card.data['надпись'] ?? {}), ...(options.overlay ?? {}) }
+    const text = String(preset['текст'] ?? 'ФЕСТРАЛ')
+    const subtitle = preset['подпись'] === null ? '' : String(preset['подпись'] ?? '')
+    const corner = String(preset['угол'] ?? 'правый-нижний')
+    const sizePercent = Number(preset['размер'] ?? 5)
+    const opacity = Number(preset['прозрачность'] ?? 0.85)
+    const color = String(preset['цвет'] ?? '#ffffff')
+
+    // Источник — готовый кадр, иначе оригинал. Оригинал при этом не трогаем.
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    const source = entry?.result ?? entry?.original ?? join(dir, SRC_DIR, photo)
+    const sharp = await loadSharp()
+    // Читаем байты и отдаём их буфером: по имени файла sharp иногда не угадывает
+    // формат (webp-результат, названный .webp, он открывать отказывается), а по
+    // содержимому — угадывает всегда.
+    const sourceBytes = await readFile(source)
+    const image = sharp(sourceBytes)
+    const { width = 0, height = 0 } = await image.metadata()
+    if (width === 0 || height === 0) {
+      throw new FestralError('festral/no-photo', `Кадр не прочитан: ${photo}`)
+    }
+
+    // Шрифт как доля ширины: 5% даёт ~64px на кадре 1280 — читаемо и не грубо.
+    const fontSize = Math.max(12, Math.round((width * sizePercent) / 100))
+    const subSize = Math.max(9, Math.round(fontSize * 0.30))
+    const pad = Math.round(fontSize * 0.9)
+    const subGap = Math.round(subSize * 1.5)
+    const right = corner.includes('прав')
+    // «нижний» пишется через «ж», поэтому проверяем обе формы: иначе кадр
+    // молча уезжает в верхний угол.
+    const bottom = corner.includes('низ') || corner.includes('нижн')
+    const center = corner.includes('центр')
+    const anchor = center ? 'middle' : right ? 'end' : 'start'
+
+    // Ширина строки: у кириллицы прописные примерно 0.68em, у подписи ещё уже.
+    const measure = (value, size) => Math.round(value.length * size * 0.68)
+    const textWidth = Math.max(measure(text, fontSize), subtitle === '' ? 0 : measure(subtitle, subSize))
+    const blockWidth = textWidth
+    const blockHeight = subtitle === '' ? fontSize : fontSize + subGap
+    const inset = Math.round(fontSize * 0.55)
+
+    // Текст и плашка считаются от ОДНОГО угла, иначе они расходятся.
+    const blockX = center
+      ? Math.round((width - blockWidth) / 2)
+      : right ? Math.round(width - inset - blockWidth) : inset
+    const blockY = center
+      ? Math.round((height - blockHeight) / 2)
+      : bottom ? Math.round(height - inset - blockHeight) : inset
+    // Базовая линия текста — от верха блока.
+    const baseline = blockY + Math.round(fontSize * 0.82)
+    const textX = anchor === 'middle' ? Math.round(blockX + blockWidth / 2) : anchor === 'end' ? blockX + blockWidth : blockX
+
+    // Плашка — воздух вокруг блока, а не отдельная догадка о размере.
+    const airX = Math.round(fontSize * 0.45)
+    const airY = Math.round(fontSize * 0.35)
+    const plateX = blockX - airX
+    const plateY = blockY - airY
+    const plateWidth = blockWidth + airX * 2
+    const plateHeight = blockHeight + airY * 2
+
+    const escape = (value) => value
+      .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+    const svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+      <rect x="${plateX}" y="${plateY}" width="${plateWidth}" height="${plateHeight}" rx="${Math.round(fontSize * 0.22)}" fill="#141a22" fill-opacity="${(opacity * 0.5).toFixed(2)}"/>
+      <text x="${textX}" y="${baseline}" text-anchor="${anchor}" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="${fontSize}" font-weight="600" fill="${color}" fill-opacity="${opacity}">${escape(text)}</text>
+      ${subtitle === '' ? '' : `<text x="${textX}" y="${baseline + subGap}" text-anchor="${anchor}" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="${subSize}" fill="${color}" fill-opacity="${(opacity * 0.8).toFixed(2)}">${escape(subtitle)}</text>`}
+    </svg>`
+
+    const outputDir = join(dir, OUT_DIR)
+    await mkdir(outputDir, { recursive: true })
+    const outputName = basename(photo)
+    const outputPath = join(outputDir, outputName)
+    // sharp не перезаписывает вход тем же путём: считаем в буфер и пишем потом.
+    const rendered = await image
+      .composite([{ input: Buffer.from(svg, 'utf8'), top: 0, left: 0 }])
+      .toBuffer()
+    const extension = extname(outputName).toLowerCase()
+    const encoded = extension === '.jpg' || extension === '.jpeg'
+      ? await sharp(rendered).jpeg({ quality: 92 }).toBuffer()
+      : extension === '.webp'
+        ? await sharp(rendered).webp({ quality: 92 }).toBuffer()
+        : rendered
+    await writeFile(outputPath, encoded)
+
+    // Журнал: надпись — тоже операция над кадром, её видно в истории.
+    await this.appendLog(dir, {
+      операция: 'надпись',
+      файл: photo,
+      результат: outputName,
+      текст: text,
+      угол: corner,
+      размер: fontSize,
+      стоимость: 0,
+    })
+
+    return {
+      photo,
+      output: outputPath,
+      text,
+      corner,
+      fontSize,
+    }
+  }
+}
+
+/** Имя службы в Cordis. */
+export const name = 'festral'
+
+/**
+ * Службы, без которых плагин не включается.
+ *
+ * Объявлены на уровне модуля, а не через `ctx.inject` внутри `apply`: при
+ * перезагрузке плагина вложенное волокно не переживает и инструменты молча
+ * исчезают. `tools` и `connection` есть в любой веб-сборке, поэтому требовать
+ * их безопасно.
+ */
+export const inject = ['sessions', 'tools', 'connection']
+
+/**
+ * Значения конфигурации по умолчанию.
+ *
+ * Схема `Config` намеренно не объявляется: без пакета schemastery она не
+ * пройдёт проверку загрузчика, а плагину достаточно умолчаний. Поля можно
+ * передать строкой патча — они лягут поверх этих значений.
+ */
+const DEFAULTS = {
+  baseURL: 'https://routerai.ru/api/v1',
+  apiKeyEnv: 'ROUTERAI_API_KEY',
+  defaultModel: 'google/gemini-2.5-flash-image',
+}
+
+/**
+ * Включить Host-половину.
+ * @param ctx - контекст плагина.
+ * @param config - конфигурация строки.
+ */
+export function apply(ctx, config = {}) {
+  const service = new FestralService(ctx, { ...DEFAULTS, ...config })
+  // `provide` регистрирует службу в волокне плагина; отдаёт её по имени `festral`.
+  ctx.provide('festral', service)
+  registerChannel(ctx, service)
+  registerTools(ctx, service)
+}
+
+/** Маршрут панели внутри общего канала `/api`. */
+const ROUTE = '/api/festral'
+
+/**
+ * Завести маршрут панели.
+ *
+ * Точный Fetch-маршрут под `/api` наследует проверку подлинности и доверия
+ * оболочки: до обработчика доходит только владелец. Тело — JSON вида
+ * `{ method, ...поля }`, ответ — обычный результат или ошибка с кодом.
+ * @param ctx - контекст плагина.
+ * @param service - служба рабочего стола.
+ */
+function registerChannel(ctx, service) {
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: ROUTE,
+    methods: ['POST'],
+    requestBody: 'buffered',
+    async fetch(request) {
+      let payload
+      try {
+        payload = await request.json()
+      } catch {
+        return json({ ok: false, error: { code: 'festral/bad-request', message: 'Тело не является JSON', details: {} } }, 400)
+      }
+      // Кадр отдаётся сырыми байтами: браузеру нужен поток, а не base64 в JSON.
+      if (payload?.method === 'photo') {
+        try {
+          const { bytes, type } = await service.photoBytes(
+            payload.sessionId, payload.folder, payload.photo, payload.version, payload.variant,
+          )
+          return new Response(bytes, {
+            status: 200,
+            headers: { 'content-type': type, 'cache-control': 'no-store' },
+          })
+        } catch (error) {
+          return new Response(String(error instanceof Error ? error.message : error), {
+            status: 404,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          })
+        }
+      }
+      try {
+        const value = await dispatch(service, payload ?? {}, request.signal)
+        return json({ ok: true, value })
+      } catch (error) {
+        return json({
+          ok: false,
+          error: {
+            code: error?.code ?? 'festral/failed',
+            message: error instanceof Error ? error.message : String(error),
+            details: {},
+          },
+        })
+      }
+    },
+  }), 'festral: маршрут панели')
+}
+
+/**
+ * Ответ в формате, который читает оболочка.
+ * @param body - значение ответа.
+ * @param status - HTTP-код.
+ * @returns ответ Fetch.
+ */
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+/**
+ * Один маршрутизатор для панели и инструментов агента.
+ * @param service - служба рабочего стола.
+ * @param request - `{ method, ...поля }`.
+ * @param signal - отмена запроса.
+ * @returns результат метода.
+ */
+async function dispatch(service, request, signal) {
+  switch (request.method) {
+    case 'status':
+      return service.status(request.sessionId)
+    case 'bind':
+      return service.bind(request.sessionId)
+    case 'unbind':
+      return service.unbind(request.sessionId)
+    case 'list':
+      return service.listObjects(request.sessionId)
+    case 'object':
+      return service.objectDetail(request.sessionId, request.folder)
+    case 'create':
+      return service.createObject(request.sessionId, request.name, request.address)
+    case 'add':
+      return service.addPhotos(request.sessionId, request.folder, request.paths)
+    case 'photos':
+      return service.photosOf(resolve(request.folder))
+    case 'models':
+      return service.models()
+    case 'actions':
+      return (await service.readBinding(service.workspaceOf(request.sessionId)))?.действия ?? []
+    case 'saveActions':
+      return service.writeActions(
+        service.workspaceOf(request.sessionId),
+        request.actions,
+      )
+    case 'setModel':
+      return service.setModel(request.sessionId, request.folder, request.model)
+    case 'choose':
+      return service.chooseVariant(request.sessionId, request.folder, request.photo, request.variant)
+    case 'mark':
+      return service.markVariant(
+        request.sessionId, request.folder, request.photo, request.variant, request.marks,
+      )
+    case 'rename':
+      return service.renamePhoto(request.sessionId, request.folder, request.photo, request.title)
+    case 'openFolder':
+      return service.openFolder(request.sessionId, request.folder)
+    case 'upload':
+      return service.uploadPhoto(
+        request.sessionId, request.folder, request.name, request.base64,
+      )
+    case 'run':
+      return service.runMany({
+        sessionId: request.sessionId,
+        folder: request.folder,
+        photos: request.photos,
+        task: request.task,
+        action: request.action,
+        model: request.model,
+        base: request.base,
+      })
+    case 'clean':
+      return service.runMany({
+        sessionId: request.sessionId,
+        folder: request.folder,
+        photos: request.photo === undefined ? [] : [request.photo],
+        task: request.task ?? CLEAN_PROMPT,
+        action: 'очистка',
+        model: request.model,
+      })
+    case 'watermark':
+      return service.applyWatermark({
+        sessionId: request.sessionId,
+        folder: request.folder,
+        photo: request.photo,
+        overlay: request.overlay,
+      })
+    case 'diagnose':
+      return {
+        installDir: process.env.DSH_INSTALL_DIR ?? null,
+        self: fileURLToPath(import.meta.url),
+        execPath: process.execPath,
+        resourcesPath: process.resourcesPath ?? null,
+        cwd: process.cwd(),
+        versions: { node: process.versions.node, electron: process.versions.electron ?? null },
+      }
+    default:
+      throw new FestralError('festral/unknown-method', `Неизвестный метод: ${String(request.method)}`)
+  }
+}
+
+/** Описание каталога объектов для инструментов. */
+
+/** Описание одного объекта в выдаче инструментов. */
+const OUTPUT_OBJECT = {
+  type: 'object',
+  properties: {
+    folder: { type: 'string' },
+    path: { type: 'string' },
+    title: { type: 'string' },
+    address: { type: 'string' },
+    status: { type: 'string' },
+    photos: { type: 'number' },
+    cleaned: { type: 'number' },
+  },
+  required: ['folder', 'path', 'title', 'address', 'status', 'photos', 'cleaned'],
+  additionalProperties: true,
+}
+
+/** Описание кадра в выдаче инструментов. */
+const OUTPUT_PHOTO = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    original: { type: 'string' },
+    // Необработанный кадр отдаёт `null`, поэтому тип описывается объединением
+    // `oneOf`: массивы типов и `anyOf` эта схема не принимает.
+    result: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+  },
+  required: ['name', 'original', 'result'],
+  additionalProperties: true,
+}
+
+/**
+ * Зарегистрировать семь инструментов агента поверх той же службы.
+ *
+ * Сессию инструмент не спрашивает: `exec.agent.id` — это и есть сессия, на
+ * чьей рабочей папке работает агент. Так модели не приходится угадывать
+ * идентификатор, а панель и агент остаются на одном пути.
+ * @param ctx - контекст плагина.
+ * @param service - служба рабочего стола.
+ */
+function registerTools(ctx, service) {
+  const text = (value) => [{ type: 'text', text: value }]
+  /** Регистрация одного инструмента с общим каркасом. */
+  const add = (definition) => ctx.effect(
+    () => ctx.tools.register(definition),
+    `festral: ${definition.name}`,
+  )
+
+  add({
+      name: 'list_objects',
+      description: 'Список объектов недвижимости в каталоге рабочей области с состоянием каждого.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            bound: { type: 'boolean' },
+            root: { type: 'string' },
+            objects: { type: 'array', items: OUTPUT_OBJECT },
+          },
+          required: ['bound', 'root', 'objects'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.bound
+          ? `Объектов: ${value.objects.length}\n` + value.objects
+            .map(item => `- ${item.title} (${item.address}) · фото ${item.photos}, очищено ${item.cleaned}`)
+            .join('\n')
+          : 'Рабочая область не привязана к Фестралу. Привяжите её карточкой в правой панели.'),
+      },
+      async execute(_args, exec) {
+        return service.listObjects(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'create_object',
+      description: 'Создать объект: папку с карточкой объект.md в каталоге рабочей области.',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Название объекта, оно же имя папки' },
+        address: { type: 'string', description: 'Адрес объекта' },
+      },
+      output: {
+        schema: { ...OUTPUT_OBJECT },
+        render: (_args, value) => text(`Объект «${value.title}» создан: ${value.path}`),
+      },
+      async execute(args, exec) {
+        const created = await service.createObject(exec.agent.id, args.name, args.address ?? '')
+        return { ...created, photos: 0, cleaned: 0 }
+      },
+    })
+
+    add({
+      name: 'add_photos',
+      description: 'Добавить фотографии в объект: файлы копируются в исходники/.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        paths: {
+          type: 'array', items: { type: 'string' }, required: true,
+          description: 'Абсолютные пути к кадрам',
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            added: { type: 'array', items: { type: 'string' } },
+            skipped: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { path: { type: 'string' }, reason: { type: 'string' } },
+                required: ['path', 'reason'],
+                additionalProperties: true,
+              },
+            },
+          },
+          required: ['added', 'skipped'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Добавлено: ${value.added.length}` + (value.skipped.length === 0
+            ? ''
+            : `\nПропущено: ${value.skipped.length} (${value.skipped.map(item => item.reason).join(', ')})`)),
+      },
+      async execute(args, exec) {
+        return service.addPhotos(exec.agent.id, args.folder, args.paths)
+      },
+    })
+
+    add({
+      name: 'list_photos',
+      description: 'Состояние кадров объекта: оригинал и есть ли результат.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { photos: { type: 'array', items: OUTPUT_PHOTO } },
+          required: ['photos'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.photos.length === 0
+          ? 'Кадров нет'
+          : value.photos
+            .map(photo => `- ${photo.name} · ${photo.result == null ? 'не обработан' : 'готов'}`)
+            .join('\n')),
+      },
+      async execute(args, exec) {
+        const root = service.workspaceOf(exec.agent.id)
+        const dir = inside(root, join(root, args.folder))
+        const photos = (await service.photosOf(dir))
+          .map(photo => ({ ...photo, result: photo.result ?? null }))
+        return { photos }
+      },
+    })
+
+    add({
+      name: 'clean_room',
+      description: 'Изменить кадр моделью по заданию: убрать вещи, добавить света, выровнять перспективу и так далее. Геометрия по умолчанию защищена. Оригинал не перезаписывается.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        photo: { type: 'string', required: true, description: 'Имя файла в исходники/' },
+        task: {
+          type: 'string',
+          description: 'Что сделать с кадром своими словами; без него — уборка помещения',
+        },
+        model: { type: 'string', description: 'Идентификатор модели; без него — модель по умолчанию' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            done: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  photo: { type: 'string' },
+                  cost: { type: 'number' },
+                  outputName: { type: 'string' },
+                },
+                required: ['photo', 'cost', 'outputName'],
+                additionalProperties: true,
+              },
+            },
+            failed: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: { photo: { type: 'string' }, message: { type: 'string' } },
+                required: ['photo', 'message'],
+                additionalProperties: true,
+              },
+            },
+            total: { type: 'number' },
+            count: { type: 'number' },
+          },
+          required: ['done', 'failed', 'total', 'count'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Готово кадров: ${value.done.length} из ${value.count} · ${value.total.toFixed(2)} ₽`
+          + (value.failed.length === 0
+            ? ''
+            : `\nНе вышло: ${value.failed.map(item => `${item.photo}: ${item.message}`).join('; ')}`)),
+      },
+      async execute(args, exec) {
+        return service.runMany({
+          sessionId: exec.agent.id,
+          folder: args.folder,
+          photos: [args.photo],
+          task: args.task ?? CLEAN_PROMPT,
+          action: args.task === undefined ? 'очистка' : 'задание',
+          model: args.model,
+        })
+      },
+    })
+
+    add({
+      name: 'apply_watermark',
+      description: 'Нанести надпись на кадр кодом — не моделью. Пресет берётся из объект.md, переданные поля его уточняют.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        photo: { type: 'string', required: true, description: 'Имя файла кадра' },
+        text: { type: 'string', description: 'Текст надписи; по умолчанию из карточки' },
+        corner: {
+          type: 'string',
+          description: 'Положение: левый-верхний, правый-верхний, левый-нижний, правый-нижний, центр',
+        },
+        size: { type: 'number', description: 'Размер шрифта в процентах от ширины кадра' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            photo: { type: 'string' },
+            output: { type: 'string' },
+            text: { type: 'string' },
+            corner: { type: 'string' },
+            fontSize: { type: 'number' },
+          },
+          required: ['photo', 'output', 'text', 'corner', 'fontSize'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Надпись «${value.text}» нанесена на ${value.photo} · ${value.corner} · ${value.fontSize}px`),
+      },
+      async execute(args, exec) {
+        const overlay = {}
+        if (args.text !== undefined) overlay['текст'] = args.text
+        if (args.corner !== undefined) overlay['угол'] = args.corner
+        if (args.size !== undefined) overlay['размер'] = args.size
+        return service.applyWatermark({
+          sessionId: exec.agent.id,
+          folder: args.folder,
+          photo: args.photo,
+          overlay,
+        })
+      },
+    })
+
+    add({
+      name: 'list_models',
+      description: 'Модели, которые правят изображение, с ценой за кадр — для выбора перед очисткой.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            models: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  perShot: { type: 'number' },
+                },
+                required: ['id', 'name', 'perShot'],
+                additionalProperties: true,
+              },
+            },
+          },
+          required: ['models'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.models
+          .map(model => `- ${model.name} · ${model.perShot.toFixed(2)} ₽/кадр`)
+          .join('\n')),
+      },
+      async execute() {
+        return { models: await service.models() }
+      },
+    })
+
+    add({
+      name: 'object_status',
+      description: 'Что в очереди, что готово, что не вышло — по объекту или по всему каталогу.',
+      parameters: {
+        folder: { type: 'string', description: 'Папка объекта; без неё — весь каталог' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            bound: { type: 'boolean' },
+            objects: { type: 'array', items: OUTPUT_OBJECT },
+            jobs: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['bound', 'objects', 'jobs'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.objects.length === 0
+          ? 'Каталог пуст'
+          : value.objects.map(item => `${item.title}: фото ${item.photos}, очищено ${item.cleaned}`).join('\n')),
+      },
+      async execute(_args, exec) {
+        return service.status(exec.agent.id)
+      },
+    })
+}
