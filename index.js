@@ -10,6 +10,7 @@
  * содержимого папок, поэтому переустановка плагина ничего не теряет.
  */
 
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, writeFile, mkdir, readdir, stat, copyFile, rm, appendFile, rename } from 'node:fs/promises'
 import { dirname, join, resolve, sep, basename, extname } from 'node:path'
 import { createRequire } from 'node:module'
@@ -116,6 +117,70 @@ function text(value, fallback) {
   // Объект или список — это не подпись; отдаём запасное значение, а не мусор.
   return fallback
 }
+
+// Один файл на кадр и ревизию. В имени кэша нет пользовательских путей.
+const thumbQueue = []
+const thumbJobs = new Map()
+let thumbActive = 0
+
+function pumpThumbs() {
+  while (thumbActive < 2 && thumbQueue.length) {
+    const job = thumbQueue.shift()
+    thumbActive++
+    makeHubThumb(job.source, job.dest).then(job.resolve, job.reject).finally(() => {
+      thumbJobs.delete(job.dest)
+      thumbActive--
+      pumpThumbs()
+    })
+  }
+}
+
+async function makeHubThumb(source, dest) {
+  const sharp = await loadSharp()
+  const bytes = await sharp(await readFile(source)).rotate()
+    .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 81 }).toBuffer()
+  await mkdir(dirname(dest), { recursive: true })
+  const tmp = dest + '.' + randomUUID() + '.tmp'
+  try {
+    await writeFile(tmp, bytes, {flag:'wx'})
+    await rename(tmp, dest)
+  } finally {
+    await rm(tmp, {force:true}).catch(()=>{})
+  }
+  return dest
+}
+
+async function hubThumb(source, priority = false) {
+  const info = await stat(source,{bigint:true})
+  const key = createHash('sha256').update(JSON.stringify([
+    'v1', basename(source), String(info.size), String(info.mtimeNs), String(info.ctimeNs)
+  ])).digest('hex')
+  const dest = join(dirname(dirname(source)), '.миниатюры', key + '.webp')
+  try {
+    if ((await stat(dest)).size > 0) return dest
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  const pending = thumbJobs.get(dest)
+  if (pending) {
+    if (priority) {
+      const i = thumbQueue.indexOf(pending)
+      if (i > 0) thumbQueue.unshift(...thumbQueue.splice(i,1))
+    }
+    return pending.promise
+  }
+  const job = {source, dest}
+  job.promise = new Promise((resolve,reject) => Object.assign(job,{resolve,reject}))
+  thumbJobs.set(dest, job)
+  if (priority) thumbQueue.unshift(job)
+  else thumbQueue.push(job)
+  pumpThumbs()
+  return job.promise
+}
+
+
+
 
 /**
  * Загрузить `sharp` из установки DSH.
@@ -585,7 +650,7 @@ export class FestralService {
    * @param sessionId - сессия.
    * @returns привязка и список объектов.
    */
-  async listObjects(sessionId) {
+  async listObjects(sessionId, knownHubPhotos) {
     const root = this.workspaceOf(sessionId)
     const binding = await this.readBinding(root)
     if (binding === undefined) return { bound: false, root, objects: [] }
@@ -627,7 +692,7 @@ export class FestralService {
     // Хаб — стандартная папка сортировки. Если её нет, объект остаётся
     // списком; экран хаба создаст папку по первой нужде.
     const hubPath = join(catalogRoot, HUB_DIR)
-    const hubPhotos = await this.hubPhotosOf(hubPath)
+    const hubPhotos = knownHubPhotos ?? await this.hubPhotosOf(hubPath)
     return {
       bound: true, root, catalogRoot, objects,
       hub: {
@@ -635,6 +700,7 @@ export class FestralService {
         path: hubPath,
         exists: hubPhotos.length > 0 || await this.hubExists(hubPath),
         photos: hubPhotos.length,
+        preview: hubPhotos.slice(0,9).map(({id,name})=>({id,name})),
       },
     }
   }
@@ -659,6 +725,10 @@ export class FestralService {
    */
   async hubPhotosOf(dir) {
     const names = (await this.namesIn(join(dir, SRC_DIR))).filter(isImage).sort()
+    // Сканирование хаба запускает подготовку всей серии, даже вне видимой области.
+    for (const name of names) {
+      hubThumb(join(dir,SRC_DIR,name)).catch(() => {}) // Ошибка одного кадра не блокирует каталог.
+    }
     return names.map(name => ({
       id: idOf(name) ?? '',
       name,
@@ -681,7 +751,7 @@ export class FestralService {
     const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
     const dir = join(catalogRoot, HUB_DIR)
     const photos = await this.hubPhotosOf(dir)
-    const listing = await this.listObjects(sessionId)
+    const listing = await this.listObjects(sessionId, photos)
     return {
       folder: HUB_DIR,
       path: dir,
@@ -750,7 +820,7 @@ export class FestralService {
    * @param name - имя файла в хабе.
    * @returns буфер и тип.
    */
-  async hubPhotoBytes(sessionId, name) {
+  async hubPhotoBytes(sessionId, name, thumbnail = false) {
     const root = this.workspaceOf(sessionId)
     const binding = await this.readBinding(root)
     if (binding === undefined) {
@@ -762,6 +832,10 @@ export class FestralService {
       throw new FestralError('festral/no-photo', `Не кадр хаба: ${name}`)
     }
     const path = join(dir, name)
+    if (thumbnail) {
+      const file = await hubThumb(path, true)
+      return { bytes: await readFile(file), type: 'image/webp' }
+    }
     const extension = extname(path).toLowerCase()
     const bytes = await readFile(path)
     const type = extension === '.jpg' || extension === '.jpeg'
@@ -934,6 +1008,7 @@ export class FestralService {
       log,
       // Раздельные счётчики: исходники и кадры с вариантами — разные числа.
       counts: { originals: photos.length, withVariants, accepted: accepted.accepted },
+      trashPreview:true,
       trash:allPhotos.flatMap(p=>p.deletedAt?[{id:p.id,name:p.name}]:p.removedVariants.map(variant=>({id:p.id,name:p.name,variant}))),
       supportsRunSources:true,
       supportsChooseOriginal:true,
@@ -995,13 +1070,17 @@ export class FestralService {
   async photoBytes(sessionId, folder, photo, version, variant) {
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
-    const photos = await this.photosOf(dir)
+    const photos = await this.photosOf(dir, version === "trash")
     const entry = photos.find(candidate => candidate.name === photo)
     if (entry === undefined) {
       throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
     }
     // Конкретный вариант, выбранный вариант или оригинал — в этом порядке.
-    const path = version === 'result'
+    const path = version === 'trash'
+      ? (variant === undefined
+          ? (entry.deletedAt ? entry.original : undefined)
+          : (entry.removedVariants.includes(variant) ? join(dir, OUT_DIR, variant) : undefined))
+      : version === 'result'
       ? (variant === undefined || variant === null
           ? entry.result
           : entry.variants.find(v=>v.name===variant)?.path)
@@ -2257,7 +2336,7 @@ function registerChannel(ctx, service) {
       if (payload?.method === 'photo' || payload?.method === 'hubPhoto') {
         try {
           const { bytes, type } = payload.method === 'hubPhoto'
-            ? await service.hubPhotoBytes(payload.sessionId, payload.photo)
+            ? await service.hubPhotoBytes(payload.sessionId, payload.photo, payload.version === 'hubThumb')
             : await service.photoBytes(
               payload.sessionId, payload.folder, payload.photo, payload.version, payload.variant,
             )

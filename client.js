@@ -130,21 +130,23 @@ window.__ModuleLoader__.load({
         'hub.hint': 'Место сортировки: здесь только смотрят и раскладывают кадры по объектам',
         'hub.empty': 'В хабе нет кадров',
         'hub.emptyHint': 'Положите фотографии в папку «Хаб/исходники» — они появятся здесь',
-        'hub.select': 'Выберите кадры, чтобы разложить их по объектам',
-        'hub.move': 'Разложить',
+        'hub.select':'Выбрать', 'hub.all':'Все', 'hub.selectedCount':'Выбрано',
+        'hub.createMove':'Создать и перенести', 'hub.moving':'Переношу…',
+        'hub.unpick':'Снять отметку', 'hub.destination':'Куда перенести?',
+        'hub.move': 'Перенести',
         'hub.toObject': 'В объект',
         'hub.toNew': 'В новый объект',
         'hub.newName': 'Название нового объекта',
-        'hub.newAddress': 'Адрес нового объекта',
+        'hub.newAddress': 'Адрес (необязательно)',
         'hub.cancel': 'Отмена',
         'hub.moved': 'Перенесено',
         'hub.skipped': 'Не перенесено',
-        'hub.readonly': 'Хаб нельзя редактировать: только просмотр и раскладка',
+        'hub.preview':'Просмотр', 'hub.transfer':'К переносу',
         'hub.markAll': 'Выбрать все',
         'hub.clear': 'Снять выбор',
-        'hub.selected': 'выбрано',
+        'hub.clearReport':'Скрыть отчёт',
         'hub.faceTitle': 'Я Кашлак',
-        'hub.faceText': 'Здесь кадры ждут своего дома. Смотри, отмечай галочками и раскладывай по объектам. Если объект ещё не заведён — выбери кадры и создай новый прямо отсюда. А редактировать хаб нельзя: это место сортировки.',
+        'hub.faceText': 'Здесь кадры ждут своего дома.',
         'hub.faceSign': '🖤 🐾',
         'hub.count': 'Кадров',
         'hub.open': 'Открыть хаб',
@@ -211,8 +213,10 @@ window.__ModuleLoader__.load({
         'hub.hint': 'Sorting place: view photos and move them into objects',
         'hub.empty': 'The hub has no photos',
         'hub.emptyHint': 'Put photos into the Hub/source folder — they will appear here',
-        'hub.select': 'Select photos to sort them into objects',
-        'hub.move': 'Sort out',
+        'hub.select':'Select', 'hub.all':'All', 'hub.selectedCount':'Selected',
+        'hub.createMove':'Create and move', 'hub.moving':'Moving…',
+        'hub.unpick':'Deselect', 'hub.destination':'Move to…',
+        'hub.move': 'Move',
         'hub.toObject': 'To object',
         'hub.toNew': 'To a new object',
         'hub.newName': 'New object title',
@@ -220,12 +224,12 @@ window.__ModuleLoader__.load({
         'hub.cancel': 'Cancel',
         'hub.moved': 'Moved',
         'hub.skipped': 'Not moved',
-        'hub.readonly': 'The hub is read-only: view and sort only',
+        'hub.preview':'Preview', 'hub.transfer':'To move',
         'hub.markAll': 'Select all',
         'hub.clear': 'Clear selection',
-        'hub.selected': 'selected',
+        'hub.clearReport':'Dismiss report',
         'hub.faceTitle': 'I am Kashlak',
-        'hub.faceText': 'Photos wait here for their home. Look, tick them and sort them into objects. If an object does not exist yet, select photos and create one right here. Editing the hub is not allowed: this is a sorting place.',
+        'hub.faceText': 'Photos waiting for a home.',
         'hub.faceSign': '🖤 🐾',
         'hub.count': 'Photos',
         'hub.open': 'Open hub',
@@ -259,6 +263,10 @@ window.__ModuleLoader__.load({
       folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
       refresh: 'M20 12a8 8 0 11-2.34-5.66M20 4v5h-5',
       close: 'M18 6L6 18M6 6l12 12',
+      selectAll:'M4 16H2V2h14v2M6 6h16v16H6zM10 14l3 3 5-6',
+      folderPlus:'M3 19V5h7l2 3h9v11zM12 11v5m-2.5-2.5h5',
+      moveRight:'M3 12h17m-6-6 6 6-6 6',
+      emptyBox:'M5 4h14q1 0 1 1v14q0 1-1 1H5q-1 0-1-1V5q0-1 1-1Z',
       check: 'M20 6L9 17l-5-5',
       plus: 'M12 5v14M5 12h14',
       send: 'M12 20V4M6 10l6-6 6 6',
@@ -391,7 +399,7 @@ window.__ModuleLoader__.load({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            method: version === 'hub' ? 'hubPhoto' : 'photo',
+            method: version === 'hub' || version === 'hubThumb' ? 'hubPhoto' : 'photo',
             sessionId, folder, photo, version,
             ...variant === undefined ? {} : { variant },
           }),
@@ -422,13 +430,21 @@ window.__ModuleLoader__.load({
      * объектам.
      */
     function HubTile({ sessionId, photo, selected, checked, onOpen, onToggle, revision }) {
-      const { url } = usePhotoUrl(sessionId, '', photo.name, 'hub', revision)
-      return h('div', { className: 'tile' + (selected ? ' active' : '') },
+      const tile = React.useRef(null)
+      const [visible,show] = React.useState(typeof IntersectionObserver === 'undefined')
+      React.useEffect(()=>{
+        if(!tile.current || typeof IntersectionObserver === 'undefined')return
+        const observer=new IntersectionObserver(([entry])=>show(entry.isIntersecting),{rootMargin:'300px'})
+        observer.observe(tile.current)
+        return ()=>observer.disconnect()
+      },[])
+      const { url, failed } = usePhotoUrl(sessionId, '', visible ? photo.name : '', 'hubThumb', revision)
+      return h('div', { ref:tile, className: 'tile' + (selected ? ' active' : '') },
         h('button', {
           className: 'photo', title: 'Кадр ' + photo.id, 'aria-label': 'Кадр ' + photo.id,
           'aria-current': selected, onClick: () => onOpen(photo.name),
         },
-        url ? h('img', { className: 'thumb', src: url, alt: 'Кадр ' + photo.id }) : h('span', { className: 'thumb' }),
+        url ? h('img', { className: 'thumb', src: url, alt: 'Кадр ' + photo.id }) : h('span', { className: 'thumb' }, failed?'Нет превью':'…'),
         h('span', { className: 'foot' }, photo.id || photo.name)),
         h('button', {
           className: 'tick', title: checked ? 'Снять отметку ' + photo.id : 'Отметить кадр ' + photo.id,
@@ -439,29 +455,10 @@ window.__ModuleLoader__.load({
     }
 
     const lookFace = `
-    .fsb-wrap{container:fsb / inline-size;flex:none}
-    .fsb{display:grid;grid-template-columns:clamp(148px,28cqw,224px) minmax(0,1fr);gap:18px;align-items:start;background:#1d2124;border-radius:16px;padding:14px 18px 14px 14px;min-height:0;width:100%;border:0;font:inherit;color:inherit;text-align:left}
-    .fsb-facebox{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:#101214;display:block}
-    .fsb-face{width:100%;height:100%;object-fit:cover;display:block}
-    .fsb-facelink{display:block;border-radius:12px;overflow:hidden}
-    .fsb-facelink:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-    .fsb-textbtn{padding:0;border:0;background:none;cursor:pointer;display:block;text-align:left;font:inherit;color:inherit;border-radius:8px}
-    .fsb-textbtn:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-    .fsb-openbtn{font:inherit;font-size:12px;color:var(--mint);background:none;border:0;padding:0;cursor:pointer;text-align:left;align-self:flex-start;border-radius:6px}
-    .fsb-openbtn:hover{filter:brightness(1.15)}
-    .fsb-openbtn:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-    .fsb-poet{display:flex;flex-direction:column;gap:5px;min-width:0}
-    .fsb-title{font-size:16px;font-weight:600;color:var(--mint);letter-spacing:-.2px}
-    .fsb-text{font-size:12px;line-height:1.5;color:#d7dbdd}
-    .fsb-gallery{display:flex;gap:6px;margin-top:2px;align-self:flex-start;border-radius:8px}
-    .fsb-gallery img{width:46px;height:46px;object-fit:cover;border-radius:8px;display:block;opacity:.86;transition:opacity 120ms ease,transform 120ms ease}
-    .fsb-gallery:hover img{opacity:1}
-    .fsb-gallery img:hover{transform:translateY(-1px)}
-    .fsb-gallery:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-    .fsb-sign{font-size:12px;color:#a9afb4}
-    .fsb-open{color:var(--mint)}
-    @container fsb (max-width:560px){.fsb{grid-template-columns:96px minmax(0,1fr);gap:12px;padding:10px}.fsb-title{font-size:14px}.fsb-text{font-size:11px;line-height:1.45}.fsb-gallery img{width:36px;height:36px;border-radius:6px}}
-    @container fsb (max-width:440px){.fsb{grid-template-columns:76px minmax(0,1fr)}.fsb-sign{display:none}}
+
+    .fs13 .hubhead .fsb-facelink{width:34px;height:34px}
+    .fsb-face{display:block;width:100%;height:100%;object-fit:cover}
+
     `
 
     const lookHub = `
@@ -476,8 +473,8 @@ window.__ModuleLoader__.load({
     .fs13 .hubside .view{width:100%;min-height:0;flex:1;display:grid;place-items:center;background:#101214;border-radius:10px;overflow:hidden}
     .fs13 .hubside .view img{max-width:100%;max-height:100%;object-fit:contain;display:block}
     .fs13 .hubside .view .empty{font-size:12px;color:var(--muted);padding:18px;text-align:center}
-    .fs13 .hubside textarea{min-height:0}
-    .fs13 .hubside .hublist{display:flex;gap:6px;flex-wrap:wrap}
+
+
     .fs13 .hubside .note{font-size:11px;line-height:1.45;color:var(--muted)}
     .fs13 .hubside .warn{font-size:12px;color:#f1c27d}
     .fs13 .hubside .new{display:flex;flex-direction:column;gap:8px}
@@ -486,7 +483,40 @@ window.__ModuleLoader__.load({
     .fs13 .hubside button{background:#2b3033;color:#e3e6e8}
     .fs13 .hubside button.primary{background:var(--mint);color:#132d26;font-weight:600}
     .fs13 .hubgrid .tile .foot{left:4px;bottom:4px;padding:2px 6px}
-    @container fest (max-width:560px){.fs13 .hubbody{grid-template-columns:minmax(0,1fr)}.fs13 .hubside{order:-1;max-height:46%;flex:none}.fs13 .hubgrid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}.fs13 .hubgrid .thumb{height:84px}}
+    .fs13 .hubbody{grid-template-columns:minmax(0,1fr) clamp(232px,34cqw,430px);grid-template-rows:minmax(0,1fr);gap:12px}
+    .fs13 .hubgrid{grid-template-columns:repeat(auto-fill,minmax(min(158px,100%),1fr));gap:8px}
+    .fs13 .hubgrid .thumb{height:auto;aspect-ratio:5/4;display:block}
+    .fs13 .hubgrid .tile img{opacity:1}
+    .fs13 .hubside{padding:0;background:transparent;border-radius:0;gap:8px;min-width:0}
+    .fs13 .hubside>*{flex-shrink:0}
+    .fs13 .hubside .view{position:relative;min-height:110px;flex:1 0 110px}
+    .fs13 .hubside .view img{position:absolute;inset:0;width:100%;height:100%}
+    .fs13 .hubside .note{font-size:12px;overflow-wrap:anywhere}
+    .fs13 .hubside .bar32{display:flex;align-items:center;gap:6px;min-width:0}
+    .fs13 .hubside .bar32 button{min-height:36px;padding:6px 9px;white-space:nowrap;gap:6px}
+    .fs13 .hubside .pick32{flex:1;justify-content:flex-start;background:#25292c}
+    .fs13 .hubside .pick32[aria-pressed=true]{color:var(--mint);background:#233b33}
+    .fs13 .hubside button.plain32{background:transparent;color:#d7dcdf}
+    .fs13 .hubside button.plain32:hover:not(:disabled){background:#292e31}
+    .fs13 .hubside .hub-transfer{flex:none;min-width:0;color:var(--mint);font-size:13px;font-variant-numeric:tabular-nums}
+    .fs13 .hubside .summary32{display:flex;align-items:center;gap:6px}
+    .fs13 .hubside .summary32 span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .fs13 .hubside .bar32 select,.fs13 .hubside .bar32 input{flex:1;min-width:0;height:38px}
+    .fs13 .hubside .new32{color:var(--mint);background:#233b33;min-width:38px}
+    .fs13 .hubside .primary{min-height:40px;width:100%}
+    .fs13 .hubside .feedback32{max-height:88px;overflow:auto;overflow-wrap:anywhere}
+    .fs13 .hubside .feedback32 button{background:transparent;min-height:24px;padding:4px}
+    .fs13 .hubside .feedback32 span{white-space:normal}
+    .fs13 .hubside .new input{min-width:0}
+    .fs13 .hubside .bar32 button:focus-visible{outline-offset:-2px}
+
+    .fs13 .hubside input,.fs13 .hubside select{width:100%;box-sizing:border-box;border:0;background:#25292c;color:inherit}
+    .fs13 .hubside select:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+    @container fest (max-width:720px){.fs13 .hubgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @container fest (max-width:389px){
+      .fs13 .hubbody{grid-template-columns:1fr;grid-template-rows:minmax(96px,1fr) minmax(0,1.5fr);overflow:auto}
+      .fs13 .hubgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+    }
     `
 
     /**
@@ -548,116 +578,6 @@ window.__ModuleLoader__.load({
         'aria-label': 'Открыть узел Кашлак',
         title: 'Открыть узел Кашлак · Прочесть глазами',
       }, picture)
-    }
-
-    /**
-     * Мини-галерея портретов Кашлак под её текстом.
-     *
-     * Три её портрета из того же узла Ткани, что и лицо в баннере. Каждый
-     * кадр — ссылка на «Кашлак · Прочесть глазами»: клик уводит к ней, а не
-     * открывает картинку крупнее. Ссылка, а не кнопка: это переход в другое
-     * место, и браузер должен уметь открыть его в новой вкладке.
-     */
-    // Три её кадра: улыбается у чашки (постер видео), держит нити, смотрит на
-    // отпечаток. Робота Кортекса из того же узла сюда не берём — это не она.
-    const KASHLAK_FACES = ['kashlak-poster.webp', 'kashlak-2.jpg', 'kashlak-3.jpg']
-
-    function HubGallery({ onNode }) {
-      const [faces, setFaces] = React.useState([])
-      React.useEffect(() => {
-        let live = true
-        const created = []
-        const load = async (name) => {
-          const response = await fetch('api/festral', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ method: 'hubFace', name }),
-          })
-          if (!response.ok) return undefined
-          const blob = await response.blob()
-          if (!live) return undefined
-          const url = URL.createObjectURL(blob)
-          created.push(url)
-          return url
-        }
-        Promise.all(KASHLAK_FACES.map(load))
-          .then(urls => {
-            if (!live) return
-            setFaces(urls.map((url, index) => ({ name: KASHLAK_FACES[index], url })).filter(item => item.url !== undefined))
-          })
-          .catch(() => {})
-        return () => {
-          live = false
-          for (const url of created) URL.revokeObjectURL(url)
-        }
-      }, [])
-      if (faces.length === 0) return null
-      const images = faces.map(item => h('img', {
-        key: item.name,
-        src: item.url,
-        alt: 'Кашлак',
-        loading: 'lazy',
-      }))
-      if (onNode !== undefined) {
-        return h('div', { className: 'fsb-gallery' }, faces.map((item, index) => h('button', {
-          key: item.name,
-          type: 'button',
-          className: 'fsb-gallerybtn',
-          onClick: onNode,
-          'aria-label': 'Открыть узел Кашлак',
-          title: 'Кашлак · Прочесть глазами',
-        }, images[index])))
-      }
-      return h('a', {
-        className: 'fsb-gallery',
-        href: KASHLAK_NODE,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        'aria-label': 'Кашлак · Прочесть глазами',
-        title: 'Кашлак · Прочесть глазами',
-      }, images)
-    }
-
-    /**
-     * Баннер с лицом хаба: оживший портрет Кашлак и её короткий текст.
-     *
-     * Один компонент на два экрана — сам хаб и список объектов: лицо одно, и
-     * текст должен быть один, иначе две версии разойдутся. В списке баннер
-     * кликабелен и ведёт в хаб; в хабе он просто шапка.
-     */
-    function HubBanner({ t, onClick, onNode, count }) {
-      // Вся карточка не может быть кнопкой: внутри мини-галерея — ссылка на
-      // узел Кашлак, а ссылка в кнопке недопустима. Поэтому в списке нажимаются
-      // отдельно текст (открывает хаб) и портреты/галерея (ведут на её узел).
-      const face = h('div', { className: 'fsb-facebox' }, h(HubFace, { revision: 0, onNode }))
-      const title = h('div', { className: 'fsb-title' }, t('hub.faceTitle'))
-      const text = h('div', { className: 'fsb-text' }, t('hub.faceText'))
-      const tail = h('div', { className: 'fsb-sign' },
-        t('hub.faceSign'),
-        count === undefined
-          ? null
-          : ' · ' + t('hub.count') + ' ' + count,
-        onClick === undefined ? null : h('span', { className: 'fsb-open' }, ' · ' + t('hub.open')))
-
-      return h('div', { className: 'fsb-wrap' }, h('style', null, lookFace),
-        h('div', { className: 'fsb' },
-          face,
-          h('div', { className: 'fsb-poet' },
-            onClick === undefined
-              ? title
-              : h('button', {
-                  type: 'button', className: 'fsb-textbtn', onClick,
-                  'aria-label': t('hub.open'), title: t('hub.open'),
-                }, title),
-            text,
-            onClick === undefined
-              ? null
-              : h('button', {
-                  type: 'button', className: 'fsb-openbtn', onClick,
-                  'aria-label': t('hub.open'), title: t('hub.open'),
-                }, '→ ' + t('hub.open')),
-            h(HubGallery, { onNode }),
-            tail)))
     }
 
     /**
@@ -728,8 +648,8 @@ window.__ModuleLoader__.load({
           title: t('hub.nodeTitle'),
           referrerPolicy: 'no-referrer',
           allow: 'fullscreen',
-        }),
-        h('div', { className: 'nodehint' }, t('hub.nodeHint')))
+        }))
+
     }
 
     /**
@@ -739,10 +659,10 @@ window.__ModuleLoader__.load({
      * место сортировки, а не объект. Кадры выбираются отметками и уходят в
      * выбранный объект (или в новый), переносясь из хаба.
      */
-    function HubScreen({ sessionId, t, invoke, onBack, onNode }) {
+    function HubScreen({ initialPhoto, sessionId, t, invoke, onBack, onNode }) {
       const [state, setState] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
-      const [opened, setOpened] = React.useState(undefined)
+      const [opened, setOpened] = React.useState(initialPhoto)
       const [checked, setChecked] = React.useState(() => new Set())
       const [revision, setRevision] = React.useState(0)
       const [busy, setBusy] = React.useState(false)
@@ -758,8 +678,10 @@ window.__ModuleLoader__.load({
           const value = await invoke('hub', { sessionId })
           if (!alive.current) return
           setState(value)
+          setRevision(n=>n+1)
           setError(undefined)
           setChecked(previous => new Set([...previous].filter(item => value.photos.some(photo => photo.name === item))))
+          setTarget(old=>value.objects.some(o=>o.folder===old)?old:'')
         } catch (failure) {
           if (alive.current) setError(failure.message)
         }
@@ -775,6 +697,24 @@ window.__ModuleLoader__.load({
       const big = usePhotoUrl(sessionId, '', current?.name ?? '', 'hub', revision)
       const selected = [...checked].map(name => state?.photos.find(photo => photo.name === name)).filter(Boolean)
 
+      const count = selected.length
+      const all = count > 0 && count === state?.photos.length
+      const ids = selected.map(p=>p.id||p.name).join(', ')
+      const newObject = creating || state?.objects.length === 0
+      const clearFeedback = () => { setError(undefined); setReport(undefined) }
+      const clear = () => {
+        setChecked(new Set())
+        setTarget('')
+        setCreating(false)
+        clearFeedback()
+      }
+      const mark = photo => {
+        if (busy) return
+        if (!checked.has(photo)) setOpened(photo)
+        if (checked.has(photo) && count===1) { clear(); return }
+        clearFeedback()
+        toggle(photo)
+      }
       const toggle = (name) => setChecked(previous => {
         const next = new Set(previous)
         if (next.has(name)) next.delete(name)
@@ -785,8 +725,8 @@ window.__ModuleLoader__.load({
       const move = async () => {
         if (busy) return
         if (selected.length === 0) return
-        if (!creating && target === '') return
-        if (creating && name.trim() === '') return
+        if (newObject ? !name.trim() : !state.objects.some(o=>o.folder===target)) return
+
         setBusy(true)
         setError(undefined)
         setReport(undefined)
@@ -794,14 +734,15 @@ window.__ModuleLoader__.load({
           const result = await invoke('moveHub', {
             sessionId,
             photos: selected.map(photo => photo.name),
-            ...(creating ? { name: name.trim(), address: address.trim() } : { folder: target }),
+            ...(newObject ? { name: name.trim(), address: address.trim() } : { folder: target }),
           })
-          setReport(result)
-          setChecked(new Set())
-          setOpened(undefined)
-          if (creating) { setName(''); setAddress(''); setCreating(false) }
+          setReport({...result, destination:newObject?name.trim():state.objects.find(o=>o.folder===target)?.title})
+          setChecked(new Set(result.skipped.map(item=>item.name)))
+          setOpened(result.skipped[0]?.name)
+          setTarget('')
+          if (newObject) { setName(''); setAddress(''); setCreating(false) }
+
           await load()
-          setRevision(value => value + 1)
         } catch (failure) {
           setError(failure.message)
         } finally {
@@ -815,18 +756,18 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', { className: 'fs13 hub' },
-        h('style', null, styles13 + lookHub),
+        h('style', null, styles13 + lookHub + lookFace),
         h('div', { className: 'hubhead' },
-          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          h(IconButton, { disabled:busy, name: 'back', label: t('panel.back'), onClick: onBack }),
           h('div', { className: 'title cut' }, t('hub.title')),
           h('div', { className: 'meta', title: state.path },
-            selected.length > 0 ? selected.length + ' ' + t('hub.selected') : t('hub.hint')),
-          h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load }),
+            t('hub.count') + ' · ' + state.photos.length),
+          h(IconButton, { disabled:busy, name: 'refresh', label: t('panel.refresh'), onClick: load }),
           h(IconButton, {
             name: 'folder', label: t('panel.openFolder'),
             onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
-          })),
-        h(HubBanner, { t, onNode }),
+          }), h(HubFace,{revision:0,onNode})),
+
         h('div', { className: 'hubbody' },
           h('div', { className: 'hubgrid' },
             state.photos.length === 0
@@ -837,107 +778,130 @@ window.__ModuleLoader__.load({
                   key: photo.name, sessionId, photo, revision,
                   selected: current?.name === photo.name,
                   checked: checked.has(photo.name),
-                  onOpen: setOpened, onToggle: toggle,
+                  onOpen:setOpened, onToggle:mark,
                 }))),
           h('aside', { className: 'hubside' },
             h('div', { className: 'view' },
-              current === undefined
-                ? h('div', { className: 'empty' }, t('hub.select'))
+              current === undefined ? null
+
                 : big.url
                   ? h('img', { src: big.url, alt: 'Кадр ' + (current.id || current.name) })
                   : h('div', { className: 'empty' }, big.failed ? t('panel.photoFailed') : t('panel.loading'))),
-            current === undefined ? null : h('div', { className: 'note' },
-              h('strong', null, current.id || '—'), ' · ', current.title),
-            selected.length === 0
-              ? h('div', { className: 'note' }, t('hub.select'))
-              : h('div', { className: 'note' }, t('hub.selected') + ': ' + selected.length),
-            h('div', { className: 'hublist' },
-              h('button', {
-                type: 'button', disabled: busy || state.photos.length === 0,
-                onClick: () => setChecked(new Set(state.photos.map(photo => photo.name))),
-              }, t('hub.markAll')),
-              h('button', {
-                type: 'button', disabled: busy || checked.size === 0,
-                onClick: () => setChecked(new Set()),
-              }, t('hub.clear'))),
-            creating
-              ? h('div', { className: 'new' },
-                  h('input', {
-                    value: name, placeholder: t('hub.newName'), autoFocus: true,
-                    onChange: event => setName(event.target.value),
-                  }),
-                  h('input', {
-                    value: address, placeholder: t('hub.newAddress'),
-                    onChange: event => setAddress(event.target.value),
-                  }),
-                  h('div', { className: 'hublist' },
-                    h('button', {
-                      type: 'button', style: solid({ background: 'var(--mint)', color: '#132d26', fontWeight: 600, opacity: busy || selected.length === 0 || name.trim() === '' ? 0.55 : 1 }),
-                      disabled: busy || selected.length === 0 || name.trim() === '',
-                      onClick: move,
-                    }, busy ? t('panel.sending') : t('hub.toNew')),
-                    h('button', {
-                      type: 'button', disabled: busy,
-                      onClick: () => { setCreating(false); setError(undefined) },
-                    }, t('hub.cancel'))))
-              : h(React.Fragment, null,
-                  state.objects.length === 0
-                    ? h('div', { className: 'note' }, t('panel.emptyHint'))
-                    : h('div', { className: 'new' },
-                        h('select', {
-                          value: target, style: inputStyle,
-                          'aria-label': t('hub.toObject'),
-                          onChange: event => setTarget(event.target.value),
-                        },
-                        h('option', { value: '' }, t('hub.toObject') + '…'),
-                        state.objects.map(item => h('option', { key: item.folder, value: item.folder },
-                          item.title + (item.address && item.address !== item.title ? ' — ' + item.address : '')))),
-                        h('div', { className: 'hublist' },
-                          h('button', {
-                            type: 'button',
-                            style: solid({ background: 'var(--mint)', color: '#132d26', fontWeight: 600, opacity: busy || selected.length === 0 || target === '' ? 0.55 : 1 }),
-                            disabled: busy || selected.length === 0 || target === '',
-                            onClick: move,
-                          }, busy ? t('panel.sending') : t('hub.move')),
-                          h('button', {
-                            type: 'button', disabled: busy,
-                            onClick: () => { setCreating(true); setTarget(''); setError(undefined) },
-                          }, t('hub.toNew'))))),
-            h('div', { className: 'note' }, t('hub.readonly')),
-            error === undefined ? null : h('div', { className: 'warn' }, error),
-            report === undefined ? null : h('div', { className: 'note' },
-              h('strong', null, t('hub.moved') + ': '), report.moved.length,
-              report.skipped.length === 0
-                ? null
-                : h('div', null, t('hub.skipped') + ': ' +
-                    report.skipped.map(item => item.name + ' — ' + item.reason).join('; '))),
-            report === undefined ? null : h('div', { className: 'note' },
-              report.moved.map(item => item.to).join(', ')))))
+            current && h('div',{className:'bar32'},
+              h('button',{className:'pick32',disabled:busy,'aria-pressed':checked.has(current.name),
+                title:(checked.has(current.name)?t('hub.unpick'):t('hub.select'))+' '+(current.id||current.name),
+                onClick:()=>mark(current.name)},
+                h(Icon,{name:checked.has(current.name)?'check':'emptyBox',size:18}),
+                h('span',{className:'cut'},checked.has(current.name)?current.id||current.name:t('hub.select')+' '+(current.id||current.name))),
+              !all && h('button',{className:'plain32',title:t('hub.markAll'),'aria-label':t('hub.markAll'),disabled:busy,
+                onClick:()=>{clearFeedback();setChecked(new Set(state.photos.map(photo=>photo.name)))}},
+                h(Icon,{name:'selectAll',size:17}),t('hub.all')),
+              count>0 && h('button',{className:'plain32',title:t('hub.clear'),'aria-label':t('hub.clear'),disabled:busy,onClick:clear},
+                h(Icon,{name:'close',size:17}))),
+            count>0 && h(React.Fragment,null,
+              h('div',{className:'hub-transfer summary32','aria-live':'polite',title:ids},
+                h('span',null,t('hub.selectedCount')+' · '+count+(all||count===1&&checked.has(current?.name)?'': '  —  '+ids))),
+              newObject
+                ? h('div',{className:'new'},
+                    h('div',{className:'bar32'},
+                      h('input',{autoFocus:true,value:name,disabled:busy,'aria-label':t('hub.newName'),placeholder:t('hub.newName'),
+                        onChange:e=>setName(e.target.value)}),
+                      state.objects.length>0&&h('button',{className:'plain32',disabled:busy,title:t('hub.cancel'),'aria-label':t('hub.cancel'),
+                        onClick:()=>{setCreating(false);clearFeedback()}},h(Icon,{name:'back',size:18}))),
+                    h('input',{value:address,disabled:busy,'aria-label':t('hub.newAddress'),placeholder:t('hub.newAddress'),
+                      onChange:e=>setAddress(e.target.value)}))
+                : h('div',{className:'bar32'},
+                    h('select',{value:target,disabled:busy,'aria-label':t('hub.destination'),
+                      onChange:e=>{setTarget(e.target.value);clearFeedback()}},
+                      h('option',{value:''},t('hub.destination')),
+                      state.objects.map(o=>h('option',{key:o.folder,value:o.folder},
+                        o.title+(o.address&&o.address!==o.title?' — '+o.address:'')))),
+                    h('button',{className:'new32',title:t('hub.toNew'),'aria-label':t('hub.toNew'),disabled:busy,
+                      onClick:()=>{setCreating(true);clearFeedback()}},h(Icon,{name:'folderPlus',size:20}))),
+              (newObject||target) && h('button',{className:'primary',disabled:busy||(newObject&&!name.trim()),onClick:move},
+                busy?t('hub.moving'):(newObject?t('hub.createMove'):t('hub.move'))+' · '+count,
+                !busy&&h(Icon,{name:'moveRight',size:17}))),
+            error && h('div',{className:'warn feedback32',role:'alert'},error),
+            report && h('div',{className:'note feedback32',role:'status'},
+              h('div',{className:'summary32'},h('span',null,t('hub.moved')+' '+report.moved.length+' → '+report.destination),
+                h('button',{title:t('hub.clearReport'),'aria-label':t('hub.clearReport'),onClick:()=>setReport(undefined)},h(Icon,{name:'close'}))),
+              report.skipped.length>0&&h('div',{className:'warn'},t('hub.skipped')+' · '+
+                report.skipped.map(item=>item.name+' — '+item.reason).join(', '))))))
+
     }
 
-    /** Строка объекта в списке: миниатюра первого кадра и данные. */
-    function ObjectRow({sessionId,item,onSelect,t}) {
-      const cover=usePhotoUrl(sessionId,item.folder,item.cover??'','original',0)
-      return h('button',{className:'apt17',onClick:()=>onSelect(item.folder)},
-        cover.url?h('img',{src:cover.url,alt:''}):h('span',null,item.cover?'…':'Нет фото'),
-        h('span',{className:'info28'},
-          h('strong',{title:item.title},item.title),
-          item.address&&item.address!==item.title&&h('small',{title:item.address},item.address)),
-        h('small',{className:'count28'},'Фото · '+item.photos+'   /   С вариантами · '+item.cleaned))
+    function StudioFrame({sessionId,item,photo,hub,onOpen,more}) {
+      const variant=hub?null:sourceOf(photo)
+      const {url,failed}=usePhotoUrl(sessionId,item.folder||'',photo.name,hub?'hubThumb':variant?'result':'original',0,variant||undefined)
+      const title=(item.title||'Хаб')+' · '+(photo.id||photo.name)
+      return h('button',{className:'frame30',title,'aria-label':title,onClick:()=>onOpen(photo.name)},
+        url?h('img',{src:url,alt:'',decoding:'async'}):failed?'—':'…',
+        more>0&&h('span',null,'+'+more))
+    }
+
+    // Подгружаем только видимые строки и только кадры, помещающиеся в сетку.
+    function ObjectRow({sessionId,item,invoke,onOpen,t,hub=false}) {
+      const row=React.useRef(null)
+      const [visible,show]=React.useState(typeof IntersectionObserver==='undefined')
+      const [cols,resize]=React.useState(3)
+      const [data,setData]=React.useState(null)
+      const [stamp,setStamp]=React.useState(0)
+      React.useEffect(()=>{
+        if(!row.current)return
+        const observer=new IntersectionObserver(([entry])=>show(entry.isIntersecting),{rootMargin:'160px'})
+        const size=new ResizeObserver(([entry])=>resize(Math.min(9,Math.max(2,Math.floor((entry.contentRect.width+8)/133)))))
+        observer.observe(row.current);size.observe(row.current)
+        return ()=>{observer.disconnect();size.disconnect()}
+      },[])
+      React.useEffect(()=>{
+        if(!visible||!item.photos||data?.item===item)return
+        let live=true
+        ;(hub && item.preview ? Promise.resolve({photos:item.preview}) : invoke(hub?'hub':'object',hub?{sessionId}:{sessionId,folder:item.folder}))
+          .then(result=>{
+            if(!live||!Array.isArray(result.photos))return
+            const photos=result.photos.slice()
+            const i=photos.findIndex(p=>p.name===item.cover)
+            if(i>0)photos.unshift(...photos.splice(i,1))
+            setData({item,photos});setStamp(n=>n+1)
+          }).catch(()=>{if(live)setData({item,photos:item.cover?[{name:item.cover}]:[]})})
+        return ()=>{live=false}
+      },[item,sessionId,invoke,hub,visible,data])
+      const photos=data?.item===item?data.photos:[]
+      const title=hub?t('hub.title'):item.title
+      return h('section',{className:'row30','aria-label':title},
+        h('button',{className:'label30',onClick:()=>onOpen(item.cover),title:hub?t('hub.open'):title},
+          h('strong',null,title),
+          item.address&&item.address!==title&&h('small',{title:item.address},item.address),
+          h('small',null,(item.photos??0)+' фото'+(item.cleaned?' · '+item.cleaned+' с версиями':''))),
+        h('div',{ref:row,className:'strip30',style:{'--cols':cols}},
+          visible&&photos.slice(0,cols).map((photo,i)=>h(StudioFrame,{key:stamp+':'+photo.name,sessionId,item,photo,hub,onOpen,more:i===cols-1?item.photos-cols:0})),
+          !photos.length&&h('button',{className:'frame30',onClick:()=>onOpen(item.cover)},item.photos?'…':'Нет фото')))
     }
     const look17=`
-    .apt17{display:grid;grid-template-columns:74px minmax(0,1fr) auto;align-items:center;gap:14px;width:100%;border:0;border-radius:10px;padding:8px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;font:inherit}
-    .apt17:hover,.apt17:focus-visible{background:var(--dsw-alias-bg-layer-1)}
-    .apt17>img,.apt17>span:first-child{width:74px;height:54px;display:grid;place-items:center;background:var(--dsw-alias-bg-layer-2);font-size:11px;object-fit:cover;border-radius:7px}
-    .apt17 .info28{display:grid;gap:2px;min-width:0}
-    .apt17 strong,.apt17 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .apt17 strong{font-size:15px;font-weight:600}
-    .apt17 small{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
-    .apt17 .count28{color:var(--dsw-alias-label-tertiary)}
-    @container catalog28 (max-width:530px){
-      .apt17{grid-template-columns:62px minmax(0,1fr);gap:2px 10px;padding:7px 4px}
-      .apt17>img,.apt17>span:first-child{grid-row:1/3;width:62px;height:54px}
-      .apt17 .info28{align-self:end}.apt17 .count28{grid-column:2;align-self:start}}
+    .studio30{container:studio / inline-size;color:var(--dsw-alias-label-primary);font:14px/1.4 'Segoe UI',sans-serif}
+    .studio30 button{cursor:pointer}
+    .studio30 .fsb-facelink{width:44px;height:44px;display:block;flex:none;border:0;border-radius:12px;overflow:hidden;padding:0;background:none}
+    .studio30 .row30{display:grid;grid-template-columns:clamp(146px,20cqw,208px) minmax(0,1fr);align-items:stretch;gap:12px;min-width:0}
+    .studio30 .label30,.studio30 .frame30{border:0;background:none;color:inherit;padding:0;font:inherit;min-width:0}
+    .studio30 .label30{text-align:left;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:4px}
+    .studio30 .label30 strong{font-size:clamp(16px,2cqw,20px);font-weight:600;letter-spacing:-.3px;overflow-wrap:anywhere}
+    .studio30 .label30 small{font-size:12px;color:var(--dsw-alias-label-secondary);max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .studio30 .row30:hover strong{color:#a4e7cd}
+    .studio30 .strip30{display:grid;gap:8px;grid-template-columns:repeat(var(--cols),minmax(0,1fr));min-width:0}
+    .studio30 .strip30:before{content:'';grid-area:1/1;aspect-ratio:5/4;width:100%;pointer-events:none}
+    .studio30 .frame30:first-child{grid-area:1/1}
+    .studio30 .frame30{position:relative;overflow:hidden;aspect-ratio:5/4;width:100%;background:#24272a;border-radius:9px}
+    .studio30 .frame30 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .18s}
+    .studio30 .frame30:hover img{transform:scale(1.045)}
+    .studio30 .frame30 span{position:absolute;bottom:7px;right:7px;color:#fff;background:#101315ca;border-radius:6px;padding:3px 7px;font-size:12px}
+    .studio30 .add30{background:#a4e7cd;color:#10271e;display:flex;gap:6px;align-items:center;font:inherit;font-weight:600;border:0;padding:8px 12px;border-radius:8px}
+    @container studio (max-width:490px){
+      .studio30 .row30{grid-template-columns:minmax(0,1fr);gap:8px}
+      .studio30 .label30{flex-direction:row;align-items:center;justify-content:space-between;gap:8px}
+      .studio30 .label30 small:not(:last-child),.studio30 .add30 span{display:none}
+      .studio30 .add30{padding:9px}
+    }
+
     .fs13 .desk{gap:8px;padding:12px}
     .fs13 .desk .target{font-size:13px;font-weight:600}
     .fs13 .desk .tasks{display:flex;flex-flow:row wrap;gap:4px;max-height:106px;overflow:auto;align-items:center}
@@ -957,13 +921,6 @@ window.__ModuleLoader__.load({
     `
     const sources18=`
 
-
-
-
-
-
-
-
 .fs13 .rail .tile .foot{max-width:calc(100% - 8px);left:4px;bottom:4px;padding:3px 5px;display:flex;flex-wrap:wrap;gap:0 5px;font-size:11px;line-height:14px}
 .fs13 .source19{font-size:10px;overflow-wrap:anywhere}
 .fs13 .queue19{display:flex;gap:5px 12px;flex-wrap:wrap;max-height:88px;overflow:auto;color:#d4dadd;font-size:12px}
@@ -981,9 +938,22 @@ window.__ModuleLoader__.load({
 .fs13 .tile18:hover{background:#34383a}
 .fs13 .tile18[aria-pressed=true]{color:var(--mint);background:#294b40}
 
-
-
 @container fest (max-width:939px){.fs13 .slot22{--slot:86px}.fs13 button.tile18{grid-template-rows:64px auto}.fs13 .tile18 .pick18{font-size:11px;padding:5px 3px}.fs13 .sources18{gap:5px}}
+.fs13 .box17{width:min(460px,94%)}
+.fs13 .box17 .binrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fs13 .binrow img{width:76px;height:76px;object-fit:contain;background:#151719;border-radius:7px}
+.fs13 .binrow span{flex:1;min-width:90px}
+@container fest (min-width:940px){.fs13 .slot22{--slot:clamp(112px,11cqw,144px)}.fs13 button.tile18{grid-template-rows:clamp(80px,12vh,118px) auto}.fs13 .desk textarea{height:clamp(150px,27vh,360px);max-height:40vh}}
+@container fest (min-width:480px) and (max-width:939px){.fs13 .slot22{--slot:96px}.fs13 button.tile18{grid-template-rows:76px auto}}
+.fs13 .rail .tile img{opacity:1}
+.fs13 .rail .tile .thumb{height:auto;aspect-ratio:4/5;width:100%}
+.fs13 .rail{gap:8px}
+.fs13 .sources18{gap:8px}
+.fs13 .slot22{--slot:clamp(96px,16cqw,144px)}
+.fs13 button.tile18{grid-template-rows:calc(var(--slot)*.8) auto}
+.fs13 .binrow img{width:100px;height:80px}
+@container fest (min-width:480px){.fs13 .layout{grid-template-columns:clamp(100px,18cqw,132px) minmax(0,1fr)}}
+@container fest (min-width:940px){.fs13 .layout{grid-template-columns:clamp(132px,14cqw,176px) minmax(0,1fr) clamp(264px,24cqw,324px)}}
 `
     const styles13 = `.fs13{--mint:#a4e7cd;--base:#17191b;--panel:#222528;--muted:#a9afb4;--soft:#303539;color:#f5f6f7;background:var(--base);height:100%;container:fest / inline-size;font:13px/1.45 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;overflow:auto;scrollbar-width:thin}
 .fs13 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#555b60 transparent}
@@ -1463,7 +1433,7 @@ window.__ModuleLoader__.load({
           h('div',{className:'box17',role:'dialog','aria-modal':true,'aria-label':'Корзина'},
             h('div',{className:'line spread'},h('strong',null,bin==='list'?'Корзина':'Удалить кадр '+bin.id+'?'),
               h('button',{autoFocus:true,disabled:busy,onClick:()=>setBin(null)},bin==='list'?'Закрыть':'Отмена')),
-            bin==='list'?trash.map(p=>h('p',{key:JSON.stringify([p.name,p.variant]),className:'line spread'},h('span',{title:p.variant},'Кадр '+p.id+(p.variant?' · '+formatSource(null,p.variant)+' · '+p.variant.split('.').pop().toUpperCase():'')),h('button',{disabled:busy,onClick:()=>p.variant?moveVariant(p,p.variant,true):movePhoto(p,true)},'Восстановить'))):
+            bin==='list'?trash.map(p=>h('p',{key:JSON.stringify([p.name,p.variant]),className:'binrow'},h(BinPreview,{sessionId,folder,p,revision,enabled:detail.trashPreview}),h('span',{title:p.variant},'Кадр '+p.id+(p.variant?' · '+formatSource(null,p.variant)+' · '+p.variant.split('.').pop().toUpperCase():'')),h('button',{disabled:busy,onClick:()=>p.variant?moveVariant(p,p.variant,true):movePhoto(p,true)},'Восстановить'))):
             h(React.Fragment,null,h('p',null,'Оригинал и все версии переместятся в корзину объекта. Файлы останутся на диске.'),
               h('button',{className:'danger17',disabled:busy,onClick:()=>movePhoto(bin,false)},'В корзину')))),
         h('div',{className:'layout',inert:bin?'':undefined},
@@ -1518,6 +1488,10 @@ window.__ModuleLoader__.load({
     }
 
     /** Экран объекта с загрузкой. */
+    function BinPreview({sessionId,folder,p,revision,enabled}){
+      const {url}=usePhotoUrl(sessionId,folder,enabled?p.name:'','trash',revision,p.variant)
+      return url?h('img',{src:url,alt:''}):null
+    }
     function ObjectScreen({ initialPhoto, sessionId, folder, t, invoke, onBack }) {
       const [detail, setDetail] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
@@ -1701,31 +1675,25 @@ window.__ModuleLoader__.load({
       // Список объектов — тот же экран, что и раньше, но теперь может жить
       // рядом с узлом Кашлак: на широкой панели узел открывается сбоку, а не
       // вместо списка.
-      const listBody = h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
+      const listBody = h('div', { className:'studio30',style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
         h('div', {
           style: {
             flex: 'none', display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px',
           },
         },
-        h('span', { style: { fontSize: 13, fontWeight: 600, color: T.text, flex: 'none' } }, t('guide.title')),
-        h('span', {
-          style: {
-            fontSize: 11, color: T.faint, flex: 1, overflow: 'hidden',
-            textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          },
-          title: value.root,
-        }, value.root),
+        h('style',null,lookFace+look17),
+        h(HubFace,{revision:0,onNode:()=>setNode(true)}),
+        h('span',{style:{fontSize:19,letterSpacing:'-.5px',fontWeight:600,flex:1}},'Фотостудия'),
+        !creating&&h('button',{className:'add30',title:t('panel.create'),'aria-label':t('panel.create'),onClick:()=>setCreating(true)},
+          h(Icon,{name:'plus',size:15}),h('span',null,t('panel.create'))),
+
+
         h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load }),
         h(IconButton, {
           name: 'close',
           label: t('panel.unbind'),
           onClick: async () => { await invoke('unbind', { sessionId }); await load() },
         })),
-
-        value.hub?.exists
-          ? h('div', { style: { padding: '0 16px 10px' } },
-              h(HubBanner, { t, count: value.hub.photos, onClick: () => setHub(true), onNode: () => setNode(true) }))
-          : null,
 
         creating
           ? h('div', { style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },              h('input', {
@@ -1752,30 +1720,26 @@ window.__ModuleLoader__.load({
                   label: t('panel.cancel'),
                   onClick: () => { setCreating(false); setError(undefined) },
                 })))
-          : h('div', { style: { padding: '0 16px 8px' } },
-              h('button', {
-                type: 'button',
-                style: { ...solid(), display: 'inline-flex', alignItems: 'center', gap: 6 },
-                onClick: () => setCreating(true),
-              }, h(Icon, { name: 'plus', size: 14 }), t('panel.create'))),
+          : null,
 
         error === undefined ? null : h('div', { style: { padding: '0 16px 8px', fontSize: 12, color: T.faint } }, error),
 
         h('div', {
           style: {
             flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 16px 16px',
-            display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:2,alignContent:'start',container:'catalog28 / inline-size',
+            display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:16,alignContent:'start',scrollbarWidth:'thin',
           },
-        },h('style',null,look17),
+        },
+        value.hub?.exists&&h(ObjectRow,{item:value.hub,sessionId,invoke,t,hub:true,onOpen:photo=>setHub({photo})}),
         value.objects.length === 0
           ? h('div', { style: { padding: '12px 4px', fontSize: 12, lineHeight: 1.5, color: T.quiet } },
               h('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('panel.empty')),
               t('panel.emptyHint'))
           : value.objects.map(item => h(ObjectRow, {
               key: item.folder, item, t,
-              // Сессия обязательна: без неё обложка молча остаётся серой.
-              sessionId,
-              onSelect: (folder) => setOpened(folder),
+              sessionId,invoke,onOpen:photo=>setOpened({folder:item.folder,photo}),
+
+
             }))))
 
       // Узел Кашлак всегда живёт в общей рамке: широко — колонкой сбоку от
@@ -1790,11 +1754,11 @@ window.__ModuleLoader__.load({
               : null)))
 
       if (hub) {
-        return withNode(h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
+        return withNode(h(HubScreen, { sessionId, t, invoke, initialPhoto:hub.photo, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
       }
       if (opened !== undefined) {
         return withNode(h(ObjectScreen, {
-          sessionId, folder: opened, t, invoke, initialPhoto:value.objects.find(item=>item.folder===opened)?.cover,
+          sessionId, folder:opened.folder, t, invoke, initialPhoto:opened.photo,
           onBack: () => { setOpened(undefined); load() },
         }))
       }
