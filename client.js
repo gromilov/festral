@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-33'
+    const BUILD = 'ui-34'
 
     /**
      * Ловушка ошибок.
@@ -148,6 +148,9 @@ window.__ModuleLoader__.load({
         'hub.faceSign': '🖤 🐾',
         'hub.count': 'Кадров',
         'hub.open': 'Открыть хаб',
+        'hub.nodeTitle': 'Кашлак · Прочесть глазами',
+        'hub.nodeExternal': 'Открыть в новой вкладке',
+        'hub.nodeHint': 'Узел Кашлак — база живого опыта и её интерфейс. Это страница Ткани, встроенная в панель.',
       },
       en: {
         'type.label': 'Festral',
@@ -226,6 +229,9 @@ window.__ModuleLoader__.load({
         'hub.faceSign': '🖤 🐾',
         'hub.count': 'Photos',
         'hub.open': 'Open hub',
+        'hub.nodeTitle': 'Kashlak · Read with your eyes',
+        'hub.nodeExternal': 'Open in a new tab',
+        'hub.nodeHint': 'Kashlak’s node is her live experience base and interface. This is a Tkan page embedded in the panel.',
       },
     }
 
@@ -491,12 +497,13 @@ window.__ModuleLoader__.load({
      * баннера, а не ролик, который смотрят. Пока видео грузится, на его месте
      * стоит постер, поэтому баннер не мигает пустотой.
      *
-     * Клик по фото ведёт на её узел «Кашлак · Прочесть глазами» — это ссылка,
-     * а не кнопка: переход в другое место, у браузера должна быть вкладка.
+     * Клик по фото открывает её узел «Кашлак · Прочесть глазами» внутри
+     * плагина — в iframe, а не в новой вкладке. Узел — это и есть её память:
+     * живой опыт и интерфейс. Внешняя ссылка остаётся запасным выходом.
      */
     const KASHLAK_NODE = 'https://syndicate.su/lYoXUbKl2'
 
-    function HubFace({ revision }) {
+    function HubFace({ revision, onNode }) {
       const [video, setVideo] = React.useState(undefined)
       const [poster, setPoster] = React.useState(undefined)
       React.useEffect(() => {
@@ -522,14 +529,7 @@ window.__ModuleLoader__.load({
           for (const url of created) URL.revokeObjectURL(url)
         }
       }, [revision])
-      return h('a', {
-        className: 'fsb-facelink',
-        href: KASHLAK_NODE,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        'aria-label': 'Кашлак · Прочесть глазами',
-        title: 'Кашлак · Прочесть глазами',
-      }, h('video', {
+      const picture = h('video', {
         className: 'fsb-face',
         src: video,
         poster,
@@ -539,7 +539,15 @@ window.__ModuleLoader__.load({
         playsInline: true,
         preload: 'auto',
         'aria-label': 'Кашлак в мастерской у чашки',
-      }))
+      })
+      if (onNode === undefined) return picture
+      return h('button', {
+        type: 'button',
+        className: 'fsb-facelink',
+        onClick: onNode,
+        'aria-label': 'Открыть узел Кашлак',
+        title: 'Открыть узел Кашлак · Прочесть глазами',
+      }, picture)
     }
 
     /**
@@ -554,7 +562,7 @@ window.__ModuleLoader__.load({
     // отпечаток. Робота Кортекса из того же узла сюда не берём — это не она.
     const KASHLAK_FACES = ['kashlak-poster.webp', 'kashlak-2.jpg', 'kashlak-3.jpg']
 
-    function HubGallery() {
+    function HubGallery({ onNode }) {
       const [faces, setFaces] = React.useState([])
       React.useEffect(() => {
         let live = true
@@ -584,6 +592,22 @@ window.__ModuleLoader__.load({
         }
       }, [])
       if (faces.length === 0) return null
+      const images = faces.map(item => h('img', {
+        key: item.name,
+        src: item.url,
+        alt: 'Кашлак',
+        loading: 'lazy',
+      }))
+      if (onNode !== undefined) {
+        return h('div', { className: 'fsb-gallery' }, faces.map((item, index) => h('button', {
+          key: item.name,
+          type: 'button',
+          className: 'fsb-gallerybtn',
+          onClick: onNode,
+          'aria-label': 'Открыть узел Кашлак',
+          title: 'Кашлак · Прочесть глазами',
+        }, images[index])))
+      }
       return h('a', {
         className: 'fsb-gallery',
         href: KASHLAK_NODE,
@@ -591,12 +615,7 @@ window.__ModuleLoader__.load({
         rel: 'noopener noreferrer',
         'aria-label': 'Кашлак · Прочесть глазами',
         title: 'Кашлак · Прочесть глазами',
-      }, faces.map(item => h('img', {
-        key: item.name,
-        src: item.url,
-        alt: 'Кашлак',
-        loading: 'lazy',
-      })))
+      }, images)
     }
 
     /**
@@ -606,11 +625,11 @@ window.__ModuleLoader__.load({
      * текст должен быть один, иначе две версии разойдутся. В списке баннер
      * кликабелен и ведёт в хаб; в хабе он просто шапка.
      */
-    function HubBanner({ t, onClick, count }) {
+    function HubBanner({ t, onClick, onNode, count }) {
       // Вся карточка не может быть кнопкой: внутри мини-галерея — ссылка на
       // узел Кашлак, а ссылка в кнопке недопустима. Поэтому в списке нажимаются
       // отдельно текст (открывает хаб) и портреты/галерея (ведут на её узел).
-      const face = h('div', { className: 'fsb-facebox' }, h(HubFace, { revision: 0 }))
+      const face = h('div', { className: 'fsb-facebox' }, h(HubFace, { revision: 0, onNode }))
       const title = h('div', { className: 'fsb-title' }, t('hub.faceTitle'))
       const text = h('div', { className: 'fsb-text' }, t('hub.faceText'))
       const tail = h('div', { className: 'fsb-sign' },
@@ -637,8 +656,55 @@ window.__ModuleLoader__.load({
                   type: 'button', className: 'fsb-openbtn', onClick,
                   'aria-label': t('hub.open'), title: t('hub.open'),
                 }, '→ ' + t('hub.open')),
-            h(HubGallery, null),
+            h(HubGallery, { onNode }),
             tail)))
+    }
+
+    /**
+     * Узел Кашлак внутри плагина.
+     *
+     * iframe грузит её страницу Ткани как есть: это база живого опыта и её
+     * интерфейс, а не пересказ. У сайта нет запрета на встраивание
+     * (`X-Frame-Options` и `frame-ancestors` не приходят), поэтому окно
+     * открывается в панели. Если сайт всё же откажется — остаётся кнопка
+     * «Открыть в новой вкладке».
+     */
+    const lookNode = `
+    .fs13.node{display:flex;flex-direction:column;gap:0;padding:0;overflow:hidden;height:100%;min-height:0}
+    .fs13 .nodehead{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;min-width:0}
+    .fs13 .nodehead .title{flex:1;min-width:0}
+    .fs13 .nodeopen{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;color:var(--muted);text-decoration:none;flex:none}
+    .fs13 .nodeopen:hover{color:#f5f6f7;background:#2b3033}
+    .fs13 .nodeopen:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+    .fs13 .nodeframe{flex:1;min-height:0;width:100%;border:0;background:#0b0f14;display:block}
+    .fs13 .nodehint{flex:none;font-size:11px;line-height:1.4;color:var(--muted);padding:6px 14px 8px}
+    `
+
+    function HubNode({ t, onBack }) {
+      const [revision, setRevision] = React.useState(0)
+      return h('div', { className: 'fs13 node' },
+        h('style', null, styles13 + lookNode),
+        h('div', { className: 'nodehead' },
+          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          h('div', { className: 'title cut' }, t('hub.nodeTitle')),
+          h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: () => setRevision(value => value + 1) }),
+          h('a', {
+            className: 'nodeopen',
+            href: KASHLAK_NODE,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            title: t('hub.nodeExternal'),
+            'aria-label': t('hub.nodeExternal'),
+          }, h(Icon, { name: 'folder', size: 14 }))),
+        h('iframe', {
+          key: revision,
+          className: 'nodeframe',
+          src: KASHLAK_NODE,
+          title: t('hub.nodeTitle'),
+          referrerPolicy: 'no-referrer',
+          allow: 'fullscreen',
+        }),
+        h('div', { className: 'nodehint' }, t('hub.nodeHint')))
     }
 
     /**
@@ -648,7 +714,7 @@ window.__ModuleLoader__.load({
      * место сортировки, а не объект. Кадры выбираются отметками и уходят в
      * выбранный объект (или в новый), переносясь из хаба.
      */
-    function HubScreen({ sessionId, t, invoke, onBack }) {
+    function HubScreen({ sessionId, t, invoke, onBack, onNode }) {
       const [state, setState] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [opened, setOpened] = React.useState(undefined)
@@ -735,7 +801,7 @@ window.__ModuleLoader__.load({
             name: 'folder', label: t('panel.openFolder'),
             onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
           })),
-        h(HubBanner, { t }),
+        h(HubBanner, { t, onNode }),
         h('div', { className: 'hubbody' },
           h('div', { className: 'hubgrid' },
             state.photos.length === 0
@@ -1554,6 +1620,7 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState({ phase: 'loading' })
       const [opened, setOpened] = React.useState(undefined)
       const [hub, setHub] = React.useState(false)
+      const [node, setNode] = React.useState(false)
       const [creating, setCreating] = React.useState(false)
       const [name, setName] = React.useState('')
       const [address, setAddress] = React.useState('')
@@ -1605,9 +1672,13 @@ window.__ModuleLoader__.load({
           onBind: async () => { await invoke('bind', { sessionId }); await load() },
         })
       }
+      if (node) {
+        return h(ErrorBoundary, null,
+          h(HubNode, { t, onBack: () => { setNode(false) } }))
+      }
       if (hub) {
         return h(ErrorBoundary, null,
-          h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() } }))
+          h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
       }
       if (opened !== undefined) {
         return h(ErrorBoundary, null,
@@ -1641,7 +1712,7 @@ window.__ModuleLoader__.load({
 
         value.hub?.exists
           ? h('div', { style: { padding: '0 16px 10px' } },
-              h(HubBanner, { t, count: value.hub.photos, onClick: () => setHub(true) }))
+              h(HubBanner, { t, count: value.hub.photos, onClick: () => setHub(true), onNode: () => setNode(true) }))
           : null,
 
         creating
