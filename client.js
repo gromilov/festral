@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-31'
+    const BUILD = 'ui-33'
 
     /**
      * Ловушка ошибок.
@@ -434,19 +434,28 @@ window.__ModuleLoader__.load({
 
     const lookFace = `
     .fsb-wrap{container:fsb / inline-size;flex:none}
-    .fsb{display:grid;grid-template-columns:clamp(124px,24cqw,188px) minmax(0,1fr);gap:16px;align-items:center;background:#1d2124;border-radius:16px;padding:12px 16px 12px 12px;min-height:0;width:100%;border:0;font:inherit;color:inherit;text-align:left}
-    button.fsb{cursor:pointer}
-    button.fsb:hover{filter:brightness(1.1)}
-    button.fsb:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
-    .fsb-facebox{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:#101214}
+    .fsb{display:grid;grid-template-columns:clamp(148px,28cqw,224px) minmax(0,1fr);gap:18px;align-items:start;background:#1d2124;border-radius:16px;padding:14px 18px 14px 14px;min-height:0;width:100%;border:0;font:inherit;color:inherit;text-align:left}
+    .fsb-facebox{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:#101214;display:block}
     .fsb-face{width:100%;height:100%;object-fit:cover;display:block}
+    .fsb-facelink{display:block;border-radius:12px;overflow:hidden}
+    .fsb-facelink:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+    .fsb-textbtn{padding:0;border:0;background:none;cursor:pointer;display:block;text-align:left;font:inherit;color:inherit;border-radius:8px}
+    .fsb-textbtn:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+    .fsb-openbtn{font:inherit;font-size:12px;color:var(--mint);background:none;border:0;padding:0;cursor:pointer;text-align:left;align-self:flex-start;border-radius:6px}
+    .fsb-openbtn:hover{filter:brightness(1.15)}
+    .fsb-openbtn:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
     .fsb-poet{display:flex;flex-direction:column;gap:5px;min-width:0}
-    .fsb-title{font-size:15px;font-weight:600;color:var(--mint);letter-spacing:-.2px}
+    .fsb-title{font-size:16px;font-weight:600;color:var(--mint);letter-spacing:-.2px}
     .fsb-text{font-size:12px;line-height:1.5;color:#d7dbdd}
+    .fsb-gallery{display:flex;gap:6px;margin-top:2px;align-self:flex-start;border-radius:8px}
+    .fsb-gallery img{width:46px;height:46px;object-fit:cover;border-radius:8px;display:block;opacity:.86;transition:opacity 120ms ease,transform 120ms ease}
+    .fsb-gallery:hover img{opacity:1}
+    .fsb-gallery img:hover{transform:translateY(-1px)}
+    .fsb-gallery:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
     .fsb-sign{font-size:12px;color:#a9afb4}
     .fsb-open{color:var(--mint)}
-    @container fsb (max-width:560px){.fsb{grid-template-columns:72px minmax(0,1fr);gap:10px;padding:10px}.fsb-title{font-size:14px}.fsb-text{font-size:11px;line-height:1.45}}
-    @container fsb (max-width:440px){.fsb{grid-template-columns:60px minmax(0,1fr)}.fsb-sign{display:none}}
+    @container fsb (max-width:560px){.fsb{grid-template-columns:96px minmax(0,1fr);gap:12px;padding:10px}.fsb-title{font-size:14px}.fsb-text{font-size:11px;line-height:1.45}.fsb-gallery img{width:36px;height:36px;border-radius:6px}}
+    @container fsb (max-width:440px){.fsb{grid-template-columns:76px minmax(0,1fr)}.fsb-sign{display:none}}
     `
 
     const lookHub = `
@@ -481,35 +490,46 @@ window.__ModuleLoader__.load({
      * умеет только GET. Звук выключен, автозапуск и зацикливание — это фон
      * баннера, а не ролик, который смотрят. Пока видео грузится, на его месте
      * стоит постер, поэтому баннер не мигает пустотой.
+     *
+     * Клик по фото ведёт на её узел «Кашлак · Прочесть глазами» — это ссылка,
+     * а не кнопка: переход в другое место, у браузера должна быть вкладка.
      */
+    const KASHLAK_NODE = 'https://syndicate.su/lYoXUbKl2'
+
     function HubFace({ revision }) {
       const [video, setVideo] = React.useState(undefined)
       const [poster, setPoster] = React.useState(undefined)
       React.useEffect(() => {
         let live = true
         const created = []
-        const load = async (name, kind) => {
+        const load = async (name) => {
           const response = await fetch('api/festral', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ method: 'hubFace', name }),
           })
-          if (!response.ok) return
+          if (!response.ok) return undefined
           const blob = await response.blob()
-          if (!live) return
+          if (!live) return undefined
           const url = URL.createObjectURL(blob)
           created.push(url)
-          if (kind === 'video') setVideo(url)
-          else setPoster(url)
+          return url
         }
-        load('kashlak.mp4', 'video').catch(() => {})
-        load('kashlak-poster.webp', 'poster').catch(() => {})
+        load('kashlak.mp4').then(url => { if (live && url !== undefined) setVideo(url) }).catch(() => {})
+        load('kashlak-poster.webp').then(url => { if (live && url !== undefined) setPoster(url) }).catch(() => {})
         return () => {
           live = false
           for (const url of created) URL.revokeObjectURL(url)
         }
       }, [revision])
-      return h('video', {
+      return h('a', {
+        className: 'fsb-facelink',
+        href: KASHLAK_NODE,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'aria-label': 'Кашлак · Прочесть глазами',
+        title: 'Кашлак · Прочесть глазами',
+      }, h('video', {
         className: 'fsb-face',
         src: video,
         poster,
@@ -519,7 +539,64 @@ window.__ModuleLoader__.load({
         playsInline: true,
         preload: 'auto',
         'aria-label': 'Кашлак в мастерской у чашки',
-      })
+      }))
+    }
+
+    /**
+     * Мини-галерея портретов Кашлак под её текстом.
+     *
+     * Три её портрета из того же узла Ткани, что и лицо в баннере. Каждый
+     * кадр — ссылка на «Кашлак · Прочесть глазами»: клик уводит к ней, а не
+     * открывает картинку крупнее. Ссылка, а не кнопка: это переход в другое
+     * место, и браузер должен уметь открыть его в новой вкладке.
+     */
+    // Три её кадра: улыбается у чашки (постер видео), держит нити, смотрит на
+    // отпечаток. Робота Кортекса из того же узла сюда не берём — это не она.
+    const KASHLAK_FACES = ['kashlak-poster.webp', 'kashlak-2.jpg', 'kashlak-3.jpg']
+
+    function HubGallery() {
+      const [faces, setFaces] = React.useState([])
+      React.useEffect(() => {
+        let live = true
+        const created = []
+        const load = async (name) => {
+          const response = await fetch('api/festral', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ method: 'hubFace', name }),
+          })
+          if (!response.ok) return undefined
+          const blob = await response.blob()
+          if (!live) return undefined
+          const url = URL.createObjectURL(blob)
+          created.push(url)
+          return url
+        }
+        Promise.all(KASHLAK_FACES.map(load))
+          .then(urls => {
+            if (!live) return
+            setFaces(urls.map((url, index) => ({ name: KASHLAK_FACES[index], url })).filter(item => item.url !== undefined))
+          })
+          .catch(() => {})
+        return () => {
+          live = false
+          for (const url of created) URL.revokeObjectURL(url)
+        }
+      }, [])
+      if (faces.length === 0) return null
+      return h('a', {
+        className: 'fsb-gallery',
+        href: KASHLAK_NODE,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        'aria-label': 'Кашлак · Прочесть глазами',
+        title: 'Кашлак · Прочесть глазами',
+      }, faces.map(item => h('img', {
+        key: item.name,
+        src: item.url,
+        alt: 'Кашлак',
+        loading: 'lazy',
+      })))
     }
 
     /**
@@ -530,27 +607,38 @@ window.__ModuleLoader__.load({
      * кликабелен и ведёт в хаб; в хабе он просто шапка.
      */
     function HubBanner({ t, onClick, count }) {
-      const content = h(React.Fragment, null,
-        h('div', { className: 'fsb-facebox' }, h(HubFace, { revision: 0 })),
-        h('div', { className: 'fsb-poet' },
-          h('div', { className: 'fsb-title' }, t('hub.faceTitle')),
-          h('div', { className: 'fsb-text' }, t('hub.faceText')),
-          h('div', { className: 'fsb-sign' },
-            t('hub.faceSign'),
-            count === undefined
-              ? null
-              : ' · ' + t('hub.count') + ' ' + count,
-            onClick === undefined ? null : h('span', { className: 'fsb-open' }, ' · ' + t('hub.open')))))
+      // Вся карточка не может быть кнопкой: внутри мини-галерея — ссылка на
+      // узел Кашлак, а ссылка в кнопке недопустима. Поэтому в списке нажимаются
+      // отдельно текст (открывает хаб) и портреты/галерея (ведут на её узел).
+      const face = h('div', { className: 'fsb-facebox' }, h(HubFace, { revision: 0 }))
+      const title = h('div', { className: 'fsb-title' }, t('hub.faceTitle'))
+      const text = h('div', { className: 'fsb-text' }, t('hub.faceText'))
+      const tail = h('div', { className: 'fsb-sign' },
+        t('hub.faceSign'),
+        count === undefined
+          ? null
+          : ' · ' + t('hub.count') + ' ' + count,
+        onClick === undefined ? null : h('span', { className: 'fsb-open' }, ' · ' + t('hub.open')))
+
       return h('div', { className: 'fsb-wrap' }, h('style', null, lookFace),
-        onClick === undefined
-          ? h('div', { className: 'fsb' }, content)
-          : h('button', {
-              type: 'button',
-              className: 'fsb',
-              onClick,
-              'aria-label': t('hub.open'),
-              title: t('hub.open'),
-            }, content))
+        h('div', { className: 'fsb' },
+          face,
+          h('div', { className: 'fsb-poet' },
+            onClick === undefined
+              ? title
+              : h('button', {
+                  type: 'button', className: 'fsb-textbtn', onClick,
+                  'aria-label': t('hub.open'), title: t('hub.open'),
+                }, title),
+            text,
+            onClick === undefined
+              ? null
+              : h('button', {
+                  type: 'button', className: 'fsb-openbtn', onClick,
+                  'aria-label': t('hub.open'), title: t('hub.open'),
+                }, '→ ' + t('hub.open')),
+            h(HubGallery, null),
+            tail)))
     }
 
     /**

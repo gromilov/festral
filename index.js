@@ -21,11 +21,13 @@ const BIND_DIR = '.фестрал'
 const BIND_FILE = 'привязка.json'
 /** Стандартная папка сортировки: только просмотр и раскладка по объектам. */
 const HUB_DIR = 'Хаб'
-/** Лицо хаба: оживший портрет Кашлак и его постер. */
+/** Лицо хаба: оживший портрет Кашлак, его постер и мини-галерея. */
 const ASSET_DIR = fileURLToPath(new URL('./assets/', import.meta.url))
 const ASSETS = new Map([
   ['kashlak.mp4', { file: 'kashlak.mp4', type: 'video/mp4' }],
   ['kashlak-poster.webp', { file: 'kashlak-poster.webp', type: 'image/webp' }],
+  ['kashlak-2.jpg', { file: 'kashlak-2.jpg', type: 'image/jpeg' }],
+  ['kashlak-3.jpg', { file: 'kashlak-3.jpg', type: 'image/jpeg' }],
 ])
 /** Карточка объекта. */
 const CARD_FILE = 'объект.md'
