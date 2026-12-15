@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-34'
+    const BUILD = 'ui-35'
 
     /**
      * Ловушка ошибок.
@@ -661,6 +661,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Раскладка панели с узлом Кашлак.
+     *
+     * Если панель широкая, узел открывается сбоку от текущего экрана (список,
+     * хаб или объект) — видно и то, и другое. Если узкая — узел занимает всё
+     * место, а под ним остаётся прежний экран. Порог — 760px по контейнеру
+     * панели, а не по окну: важна ширина самой панели.
+     */
+    const lookPanel = `
+    .fsp-wrap{container:fsp / inline-size;height:100%;min-height:0}
+    .fsp{position:relative;display:flex;flex-direction:column;height:100%;min-height:0}
+    .fsp-main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+    .fsp-main>*{height:100%;min-height:0}
+    .fsp-node{position:absolute;inset:0;z-index:20;background:#0b0f14;min-height:0}
+    .fsp-node>*{height:100%;min-height:0}
+    .fsp.has-node .fsp-main{pointer-events:none}
+    @container fsp (min-width:760px){
+      .fsp{flex-direction:row}
+      .fsp-main{flex:1 1 56%}
+      .fsp-node{position:relative;inset:auto;z-index:auto;flex:0 0 44%;min-width:0}
+      .fsp.has-node .fsp-main{pointer-events:auto}
+    }
+    `
+
+    /**
      * Узел Кашлак внутри плагина.
      *
      * iframe грузит её страницу Ткани как есть: это база живого опыта и её
@@ -680,22 +704,23 @@ window.__ModuleLoader__.load({
     .fs13 .nodehint{flex:none;font-size:11px;line-height:1.4;color:var(--muted);padding:6px 14px 8px}
     `
 
-    function HubNode({ t, onBack }) {
+    function HubNode({ t, onBack, embedded }) {
       const [revision, setRevision] = React.useState(0)
       return h('div', { className: 'fs13 node' },
         h('style', null, styles13 + lookNode),
         h('div', { className: 'nodehead' },
-          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          embedded ? null : h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
           h('div', { className: 'title cut' }, t('hub.nodeTitle')),
           h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: () => setRevision(value => value + 1) }),
-          h('a', {
+          embedded ? null : h('a', {
             className: 'nodeopen',
             href: KASHLAK_NODE,
             target: '_blank',
             rel: 'noopener noreferrer',
             title: t('hub.nodeExternal'),
             'aria-label': t('hub.nodeExternal'),
-          }, h(Icon, { name: 'folder', size: 14 }))),
+          }, h(Icon, { name: 'folder', size: 14 })),
+          embedded ? h(IconButton, { name: 'close', label: t('panel.cancel'), onClick: onBack }) : null),
         h('iframe', {
           key: revision,
           className: 'nodeframe',
@@ -1616,7 +1641,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Тело вкладки: список объектов или один объект. */
-    function FestralPanel({ sessionId, t, call: invoke }) {
+﻿    function FestralPanel({ sessionId, t, call: invoke }) {
       const [state, setState] = React.useState({ phase: 'loading' })
       const [opened, setOpened] = React.useState(undefined)
       const [hub, setHub] = React.useState(false)
@@ -1672,24 +1697,11 @@ window.__ModuleLoader__.load({
           onBind: async () => { await invoke('bind', { sessionId }); await load() },
         })
       }
-      if (node) {
-        return h(ErrorBoundary, null,
-          h(HubNode, { t, onBack: () => { setNode(false) } }))
-      }
-      if (hub) {
-        return h(ErrorBoundary, null,
-          h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
-      }
-      if (opened !== undefined) {
-        return h(ErrorBoundary, null,
-          h(ObjectScreen, {
-            sessionId, folder: opened, t, invoke, initialPhoto:value.objects.find(item=>item.folder===opened)?.cover,
-            onBack: () => { setOpened(undefined); load() },
-          }))
-      }
 
-      return h(ErrorBoundary, null,
-        h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
+      // Список объектов — тот же экран, что и раньше, но теперь может жить
+      // рядом с узлом Кашлак: на широкой панели узел открывается сбоку, а не
+      // вместо списка.
+      const listBody = h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
         h('div', {
           style: {
             flex: 'none', display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px',
@@ -1764,7 +1776,29 @@ window.__ModuleLoader__.load({
               // Сессия обязательна: без неё обложка молча остаётся серой.
               sessionId,
               onSelect: (folder) => setOpened(folder),
-            })))))
+            }))))
+
+      // Узел Кашлак всегда живёт в общей рамке: широко — колонкой сбоку от
+      // текущего экрана, узко — поверх него (см. lookPanel).
+      const withNode = (main) => h(ErrorBoundary, null,
+        h('div', { className: 'fsp-wrap' }, h('style', null, lookPanel),
+          h('div', { className: 'fsp' + (node ? ' has-node' : '') },
+            h('div', { className: 'fsp-main' }, main),
+            node
+              ? h('div', { className: 'fsp-node' },
+                  h(ErrorBoundary, null, h(HubNode, { t, onBack: () => setNode(false), embedded: true })))
+              : null)))
+
+      if (hub) {
+        return withNode(h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
+      }
+      if (opened !== undefined) {
+        return withNode(h(ObjectScreen, {
+          sessionId, folder: opened, t, invoke, initialPhoto:value.objects.find(item=>item.folder===opened)?.cover,
+          onBack: () => { setOpened(undefined); load() },
+        }))
+      }
+      return withNode(listBody)
     }
 
     /** Карточка на стартовой странице: привязка либо вход в список. */
