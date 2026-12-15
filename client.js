@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-35'
+    const BUILD = 'ui-36'
 
     /**
      * Ловушка ошибок.
@@ -613,6 +613,22 @@ window.__ModuleLoader__.load({
      * открывается в панели. Если сайт всё же откажется — остаётся кнопка
      * «Открыть в новой вкладке».
      */
+    /**
+     * Обвязка узла в его палитре.
+     *
+     * Переменные `--color-*` приходят из темы страницы (SaitikLang, блок
+     * «Тема»); здесь только говорим, что шапка, подпись и подложка берут их,
+     * а не цвета панели. Без темы подставляются прежние значения, поэтому
+     * экран выглядит как раньше.
+     */
+    const lookTheme = `
+    .fs13.node{background:var(--color-bg,#0b0f14);color:var(--color-text,#f5f6f7)}
+    .fs13.node .nodehead .title{color:var(--color-text,#f5f6f7)}
+    .fs13.node .nodeopen{color:var(--color-hint,#a9afb4)}
+    .fs13.node .nodeopen:hover{background:var(--color-secondary-bg,#2b3033);color:var(--color-text,#f5f6f7)}
+    .fs13.node .nodeframe{background:var(--color-bg,#0b0f14)}
+    `
+
     const lookNode = `
     .fs13.node{display:flex;flex-direction:column;gap:0;padding:0;overflow:hidden;height:100%;min-height:0}
     .fs13 .nodehead{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;min-width:0}
@@ -626,8 +642,22 @@ window.__ModuleLoader__.load({
 
     function HubNode({ t, onBack, embedded }) {
       const [revision, setRevision] = React.useState(0)
-      return h('div', { className: 'fs13 node' },
-        h('style', null, styles13 + lookNode),
+      const [theme, setTheme] = React.useState(undefined)
+      React.useEffect(() => {
+        let live = true
+        call({ method: 'nodeTheme' })
+          .then(value => { if (live && value?.colors) setTheme(value.colors) })
+          .catch(() => {})
+        return () => { live = false }
+      }, [revision])
+      // Обвязка узла — в его палитру: переменные `color-*` те же, что у сайта.
+      // Сама страница в iframe красится собой, а кнопки и подложка вокруг —
+      // отсюда; без темы остаются цвета панели.
+      const tint = theme === undefined
+        ? undefined
+        : Object.fromEntries(Object.entries(theme).map(([key, value]) => [`--${key}`, value]))
+      return h('div', { className: 'fs13 node', style: tint },
+        h('style', null, styles13 + lookNode + lookTheme),
         h('div', { className: 'nodehead' },
           embedded ? null : h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
           h('div', { className: 'title cut' }, t('hub.nodeTitle')),
@@ -649,7 +679,6 @@ window.__ModuleLoader__.load({
           referrerPolicy: 'no-referrer',
           allow: 'fullscreen',
         }))
-
     }
 
     /**

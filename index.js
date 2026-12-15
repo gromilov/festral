@@ -30,6 +30,47 @@ const ASSETS = new Map([
   ['kashlak-2.jpg', { file: 'kashlak-2.jpg', type: 'image/jpeg' }],
   ['kashlak-3.jpg', { file: 'kashlak-3.jpg', type: 'image/jpeg' }],
 ])
+/**
+ * Тема узла Кашлак из SaitikLang.
+ *
+ * Цвета лежат в самом тексте страницы блоком `Действие: Тема` — за ним идёт
+ * строка `---`, а следующей строкой JSON с цветами. Это единственный способ
+ * узнать палитру чужого узла: его скрипты в iframe недоступны (другой origin),
+ * а postMessage он не слушает.
+ *
+ * Ищем именно этот блок, а не «первый JSON»: в тексте много другого.
+ * @param source - текст SaitikLang страницы.
+ * @returns цвета `color-*` или `undefined`.
+ */
+function themeFromSaitikLang(source) {
+  const match = /Действие:\s*Тема\s*\r?\n---\s*\r?\n([^\r\n]+)/u.exec(String(source ?? ''))
+  if (match === null) return undefined
+  try {
+    const parsed = JSON.parse(match[1])
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const colors = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      // Только строки вида color-*: чужой JSON — не повод лить произвольные
+      // ключи в CSS-переменные.
+      if (/^color-[a-z-]+$/u.test(key) && typeof value === 'string' && value.length <= 80) {
+        colors[key] = value
+      }
+    }
+    return Object.keys(colors).length === 0 ? undefined : colors
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Узел Кашлак: его SaitikLang-страница и адрес. Тема узла лежит в этом тексте
+ * блоком `Действие: Тема`; читаем её оттуда, потому что скрипты чужого iframe
+ * недоступны, а postMessage он не слушает.
+ */
+const KASHLAK_LANG_URL = 'https://syndicate.su/ai/lYoXUbKl2'
+/** Сколько секунд держать прочитанную тему, прежде чем перечитать. */
+const NODE_THEME_TTL = 60_000
+
 /** Карточка объекта. */
 const CARD_FILE = 'объект.md'
 /** Папка оригиналов. */
@@ -789,6 +830,34 @@ export class FestralService {
         'festral/hub-readonly',
         'Хаб — место сортировки. Здесь можно только смотреть и раскладывать кадры по объектам.',
       )
+    }
+  }
+
+  /**
+   * Тема узла Кашлак: цвета из его SaitikLang страницы.
+   *
+   * Читается с самого сайта, а не из плагина: Кашлак меняет свою палитру сама,
+   * и тема должна следовать за ней. Ответ кэшируется на минуту, чтобы не
+   * дёргать сайт на каждую перерисовку; если сайт не ответил — остаётся
+   * последняя известная тема или ничего, и панель не ломается.
+   * @param force - перечитать, не глядя на кэш.
+   * @returns `{ colors }` или `undefined`.
+   */
+  async nodeTheme(force = false) {
+    const now = Date.now()
+    if (!force && this.nodeThemeCache !== undefined && now - this.nodeThemeCache.at < NODE_THEME_TTL) {
+      return this.nodeThemeCache.value
+    }
+    try {
+      const response = await fetch(`${KASHLAK_LANG_URL}?_cb=${now}`)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const colors = themeFromSaitikLang(await response.text())
+      const value = colors === undefined ? undefined : { colors }
+      this.nodeThemeCache = { at: now, value }
+      return value
+    } catch (error) {
+      this.ctx.logger?.warn?.(`festral: тема узла не прочитана: ${error.message}`)
+      return this.nodeThemeCache?.value
     }
   }
 
@@ -2415,6 +2484,8 @@ async function dispatch(service, request, signal) {
       return service.listObjects(request.sessionId)
     case 'hub':
       return service.hubState(request.sessionId)
+    case 'nodeTheme':
+      return service.nodeTheme(request.force === true)
     case 'ensureHub':
       return { path: await service.ensureHub(request.sessionId) }
     case 'moveHub':
