@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url'
 const BIND_DIR = '.фестрал'
 /** Файл привязки: существует — значит рабочая область привязана. */
 const BIND_FILE = 'привязка.json'
+/** Стандартная папка сортировки: только просмотр и раскладка по объектам. */
+const HUB_DIR = 'Хаб'
 /** Карточка объекта. */
 const CARD_FILE = 'объект.md'
 /** Папка оригиналов. */
@@ -590,6 +592,9 @@ export class FestralService {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       if (entry.name.startsWith('.') || entry.name === BIND_DIR) continue
+      // Хаб — не объект, а место сортировки. В списке объектов он живёт
+      // отдельной строкой и открывается своим экраном.
+      if (entry.name.toLowerCase() === HUB_DIR.toLowerCase()) continue
       const dir = join(catalogRoot, entry.name)
       const card = await this.readObjectAt(dir)
       if (card === undefined) continue
@@ -611,7 +616,238 @@ export class FestralService {
     }
     const createdTime=item=>Date.parse(item.created)||0
     objects.sort((a,b)=>createdTime(b)-createdTime(a)||a.folder.localeCompare(b.folder,'ru',{numeric:true}))
-    return { bound: true, root, catalogRoot, objects }
+    // Хаб — стандартная папка сортировки. Если её нет, объект остаётся
+    // списком; экран хаба создаст папку по первой нужде.
+    const hubPath = join(catalogRoot, HUB_DIR)
+    const hubPhotos = await this.hubPhotosOf(hubPath)
+    return {
+      bound: true, root, catalogRoot, objects,
+      hub: {
+        folder: HUB_DIR,
+        path: hubPath,
+        exists: hubPhotos.length > 0 || await this.hubExists(hubPath),
+        photos: hubPhotos.length,
+      },
+    }
+  }
+
+  /** Есть ли папка хаба (даже пустая). */
+  async hubExists(dir) {
+    try {
+      return (await stat(dir)).isDirectory()
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Кадры хаба: только исходники, без вариантов и карточки.
+   *
+   * Хаб — место сортировки, а не объект: здесь нет ни модели, ни генераций,
+   * ни истории. Возвращаем имена и короткие id, как у кадров объекта, чтобы
+   * панель могла показать сетку и выбрать кадры.
+   * @param dir - папка хаба.
+   * @returns список кадров.
+   */
+  async hubPhotosOf(dir) {
+    const names = (await this.namesIn(join(dir, SRC_DIR))).filter(isImage).sort()
+    return names.map(name => ({
+      id: idOf(name) ?? '',
+      name,
+      title: titleOf(name),
+      path: join(dir, SRC_DIR, name),
+    }))
+  }
+
+  /**
+   * Экраны хаба: список кадров, объекты для раскладки.
+   * @param sessionId - сессия.
+   * @returns состояние хаба.
+   */
+  async hubState(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const dir = join(catalogRoot, HUB_DIR)
+    const photos = await this.hubPhotosOf(dir)
+    const listing = await this.listObjects(sessionId)
+    return {
+      folder: HUB_DIR,
+      path: dir,
+      exists: await this.hubExists(dir),
+      photos,
+      objects: listing.objects.map(item => ({
+        folder: item.folder,
+        title: item.title,
+        address: item.address,
+        photos: item.photos,
+      })),
+    }
+  }
+
+  /**
+   * Это папка хаба? Хаб нельзя редактировать: только просмотр и раскладка.
+   * @param folder - имя папки.
+   * @returns признак хаба.
+   */
+  isHubFolder(folder) {
+    return String(folder ?? '').trim().replace(/[\\/]+$/u, '').toLowerCase() === HUB_DIR.toLowerCase()
+  }
+
+  /**
+   * Запретить правку хаба на уровне службы, а не только кнопок в панели.
+   *
+   * Хаб — место сортировки: там только смотрят и раскладывают кадры по
+   * объектам. Всё остальное (модель, выбор, отметки, корзина, надпись) к нему
+   * не применимо, и обходить это через запрос нельзя.
+   * @param folder - имя папки.
+   */
+  assertNotHub(folder) {
+    if (this.isHubFolder(folder)) {
+      throw new FestralError(
+        'festral/hub-readonly',
+        'Хаб — место сортировки. Здесь можно только смотреть и раскладывать кадры по объектам.',
+      )
+    }
+  }
+
+  /**
+   * Байты кадра хаба для панели.
+   * @param sessionId - сессия.
+   * @param name - имя файла в хабе.
+   * @returns буфер и тип.
+   */
+  async hubPhotoBytes(sessionId, name) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const dir = join(catalogRoot, HUB_DIR, SRC_DIR)
+    if (basename(name) !== name || !isImage(name)) {
+      throw new FestralError('festral/no-photo', `Не кадр хаба: ${name}`)
+    }
+    const path = join(dir, name)
+    const extension = extname(path).toLowerCase()
+    const bytes = await readFile(path)
+    const type = extension === '.jpg' || extension === '.jpeg'
+      ? 'image/jpeg'
+      : extension === '.webp'
+        ? 'image/webp'
+        : extension === '.bmp'
+          ? 'image/bmp'
+          : 'image/png'
+    return { bytes, type }
+  }
+
+  /**
+   * Создать папку хаба (исходники), если её нет.
+   * @param sessionId - сессия.
+   * @returns путь хаба.
+   */
+  async ensureHub(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const dir = join(catalogRoot, HUB_DIR)
+    await mkdir(join(dir, SRC_DIR), { recursive: true })
+    return dir
+  }
+
+  /**
+   * Перенести кадры из хаба в объект.
+   *
+   * Это единственное изменение, которое хаб допускает: кадр уходит из хаба в
+   * `исходники/` объекта и получает там следующий короткий id. Файл не
+   * копируется, а переносится: хаб — место сортировки, а не склад дублей.
+   * @param sessionId - сессия.
+   * @param photos - имена кадров в хабе.
+   * @param folder - объект-получатель; без него — создать новый.
+   * @param name - название нового объекта.
+   * @param address - адрес нового объекта.
+   * @returns что перенесено и куда.
+   */
+  async moveHubPhotos(sessionId, photos, folder, name, address) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const hubDir = join(catalogRoot, HUB_DIR)
+    const list = (Array.isArray(photos) ? photos : [])
+      .map(item => String(item ?? ''))
+      .filter(item => item !== '')
+    if (list.length === 0) {
+      throw new FestralError('festral/no-photos', 'Не выбрано ни одного кадра')
+    }
+
+    // Объект-получатель: существующий или новый из этих же кадров.
+    let targetFolder = typeof folder === 'string' && folder.trim() !== '' ? folder.trim() : ''
+    if (targetFolder === '') {
+      const title = String(name ?? '').trim()
+      if (title === '') {
+        throw new FestralError('festral/bad-name', 'Название нового объекта пустое')
+      }
+      const created = await this.createObject(sessionId, title, String(address ?? '').trim())
+      targetFolder = created.folder
+    } else {
+      const targetDir = inside(root, join(catalogRoot, targetFolder))
+      if ((await this.readObjectAt(targetDir)) === undefined) {
+        throw new FestralError('festral/no-object', `Объект «${targetFolder}» не найден`)
+      }
+      if (targetFolder.toLowerCase() === HUB_DIR.toLowerCase()) {
+        throw new FestralError('festral/bad-name', 'Нельзя переносить кадры в сам хаб')
+      }
+    }
+
+    const targetDir = inside(root, join(catalogRoot, targetFolder))
+    const sourceDir = join(targetDir, SRC_DIR)
+    await mkdir(sourceDir, { recursive: true })
+    const existing = await this.namesIn(sourceDir)
+    let next = 1
+    for (const item of existing) {
+      const id = idOf(item)
+      if (id !== undefined) next = Math.max(next, Number(id) + 1)
+    }
+
+    const moved = []
+    const skipped = []
+    for (const name of list) {
+      // Только имя файла: путь из браузера не принимаем.
+      if (basename(name) !== name || !isImage(name)) {
+        skipped.push({ name, reason: 'не кадр хаба' })
+        continue
+      }
+      const from = join(hubDir, SRC_DIR, name)
+      try {
+        await stat(from)
+      } catch {
+        skipped.push({ name, reason: 'файла нет в хабе' })
+        continue
+      }
+      const id = String(next).padStart(3, '0')
+      next += 1
+      // Название кадра в хабе уже начинается со своего id («001-дом»).
+      // В объекте id будет новым, поэтому старый из названия убираем.
+      const title = safeStem(titleOf(name))
+      const targetName = `${id}-${title}${extname(name).toLowerCase()}`
+      try {
+        await rename(from, join(sourceDir, targetName))
+        moved.push({ from: name, to: targetName })
+      } catch (error) {
+        skipped.push({ name, reason: error.message })
+      }
+    }
+    await this.refreshCard(targetDir)
+    return { folder: targetFolder, moved, skipped }
   }
 
   /** Прочитать карточку по папке объекта; `undefined`, если её нет. */
@@ -704,6 +940,7 @@ export class FestralService {
    * @returns сохранённая модель.
    */
   async setModel(sessionId, folder, model) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const card = await this.readObjectAt(dir)
@@ -954,6 +1191,9 @@ export class FestralService {
     }
     const clean = String(name ?? '').trim()
     if (clean === '') throw new FestralError('festral/bad-name', 'Название объекта пустое')
+    if (clean.toLowerCase() === HUB_DIR.toLowerCase()) {
+      throw new FestralError('festral/bad-name', '«Хаб» — стандартная папка сортировки, а не объект')
+    }
     if (/[\\/:*?"<>|]/u.test(clean)) {
       throw new FestralError('festral/bad-name', 'В названии есть символы, недопустимые в имени папки')
     }
@@ -980,6 +1220,7 @@ export class FestralService {
    * @returns добавленные и пропущенные.
    */
   async addPhotos(sessionId, folder, paths) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const source = join(dir, SRC_DIR)
@@ -1085,6 +1326,7 @@ export class FestralService {
    * @returns имя сохранённого кадра.
    */
   async uploadPhoto(sessionId, folder, name, base64) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const source = join(dir, SRC_DIR)
@@ -1124,6 +1366,7 @@ export class FestralService {
    * @returns новое имя.
    */
   async renamePhoto(sessionId, folder, photo, title) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const id = idOf(photo)
@@ -1253,6 +1496,7 @@ export class FestralService {
    */
   async runAction(options) {
     const { sessionId, folder, photo } = options
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
 
@@ -1411,6 +1655,7 @@ export class FestralService {
    * @returns подтверждение.
    */
   async setVariantTrash(sessionId,folder,photo,variant,removed) {
+    this.assertNotHub(folder)
     const root=this.workspaceOf(sessionId)
     const dir=inside(root,join(root,folder))
     const photos=await this.photosOf(dir)
@@ -1442,6 +1687,7 @@ export class FestralService {
   }
 
   async setPhotoTrash(sessionId,folder,photo,removed) {
+    this.assertNotHub(folder)
     const root=this.workspaceOf(sessionId)
     const dir=inside(root,join(root,folder))
     const all=await this.photosOf(dir,true)
@@ -1463,6 +1709,7 @@ export class FestralService {
   }
 
   async chooseVariant(sessionId, folder, photo, variant) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const card = await this.readObjectAt(dir)
@@ -1499,6 +1746,7 @@ export class FestralService {
    * @returns сохранённая оценка.
    */
   async markVariant(sessionId, folder, photo, variant, marks) {
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const card = await this.readObjectAt(dir)
@@ -1533,6 +1781,7 @@ export class FestralService {
    * @returns отчёт по каждому кадру и общая стоимость.
    */
   async runSources(options) {
+    this.assertNotHub(options?.folder)
     const {photos,sources}=options
     if(!Array.isArray(photos)||!Array.isArray(sources)||sources.length!==photos.length||
        new Set(photos).size!==photos.length||!photos.every((photo,i)=>{
@@ -1544,6 +1793,7 @@ export class FestralService {
   }
 
   async runMany(options) {
+    this.assertNotHub(options?.folder)
     const photos = Array.isArray(options.photos) ? options.photos : []
     if (photos.length === 0) {
       throw new FestralError('festral/no-photos', 'Не выбрано ни одного кадра')
@@ -1731,6 +1981,7 @@ export class FestralService {
    */
   async applyWatermark(options) {
     const { sessionId, folder, photo } = options
+    this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
     const dir = inside(root, join(root, folder))
     const card = await this.readObjectAt(dir)
@@ -1973,11 +2224,13 @@ function registerChannel(ctx, service) {
         return json({ ok: false, error: { code: 'festral/bad-request', message: 'Тело не является JSON', details: {} } }, 400)
       }
       // Кадр отдаётся сырыми байтами: браузеру нужен поток, а не base64 в JSON.
-      if (payload?.method === 'photo') {
+      if (payload?.method === 'photo' || payload?.method === 'hubPhoto') {
         try {
-          const { bytes, type } = await service.photoBytes(
-            payload.sessionId, payload.folder, payload.photo, payload.version, payload.variant,
-          )
+          const { bytes, type } = payload.method === 'hubPhoto'
+            ? await service.hubPhotoBytes(payload.sessionId, payload.photo)
+            : await service.photoBytes(
+              payload.sessionId, payload.folder, payload.photo, payload.version, payload.variant,
+            )
           return new Response(bytes, {
             status: 200,
             headers: { 'content-type': type, 'cache-control': 'no-store' },
@@ -1989,7 +2242,7 @@ function registerChannel(ctx, service) {
           })
         }
       }
-      try {
+  try {
         const value = await dispatch(service, payload ?? {}, request.signal)
         return json({ ok: true, value })
       } catch (error) {
@@ -2036,6 +2289,14 @@ async function dispatch(service, request, signal) {
       return service.unbind(request.sessionId)
     case 'list':
       return service.listObjects(request.sessionId)
+    case 'hub':
+      return service.hubState(request.sessionId)
+    case 'ensureHub':
+      return { path: await service.ensureHub(request.sessionId) }
+    case 'moveHub':
+      return service.moveHubPhotos(
+        request.sessionId, request.photos, request.folder, request.name, request.address,
+      )
     case 'object':
       return service.objectDetail(request.sessionId, request.folder)
     case 'create':

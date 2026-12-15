@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-28'
+    const BUILD = 'ui-29'
 
     /**
      * Ловушка ошибок.
@@ -126,6 +126,23 @@ window.__ModuleLoader__.load({
         'panel.sending': 'Отправляю…',
         'panel.doneTitle': 'Готово',
         'panel.failedTitle': 'Не вышло',
+        'hub.title': 'Хаб',
+        'hub.hint': 'Место сортировки: здесь только смотрят и раскладывают кадры по объектам',
+        'hub.empty': 'В хабе нет кадров',
+        'hub.emptyHint': 'Положите фотографии в папку «Хаб/исходники» — они появятся здесь',
+        'hub.select': 'Выберите кадры, чтобы разложить их по объектам',
+        'hub.move': 'Разложить',
+        'hub.toObject': 'В объект',
+        'hub.toNew': 'В новый объект',
+        'hub.newName': 'Название нового объекта',
+        'hub.newAddress': 'Адрес нового объекта',
+        'hub.cancel': 'Отмена',
+        'hub.moved': 'Перенесено',
+        'hub.skipped': 'Не перенесено',
+        'hub.readonly': 'Хаб нельзя редактировать: только просмотр и раскладка',
+        'hub.markAll': 'Выбрать все',
+        'hub.clear': 'Снять выбор',
+        'hub.selected': 'выбрано',
       },
       en: {
         'type.label': 'Festral',
@@ -182,6 +199,23 @@ window.__ModuleLoader__.load({
         'panel.sending': 'Sending…',
         'panel.doneTitle': 'Done',
         'panel.failedTitle': 'Failed',
+        'hub.title': 'Hub',
+        'hub.hint': 'Sorting place: view photos and move them into objects',
+        'hub.empty': 'The hub has no photos',
+        'hub.emptyHint': 'Put photos into the Hub/source folder — they will appear here',
+        'hub.select': 'Select photos to sort them into objects',
+        'hub.move': 'Sort out',
+        'hub.toObject': 'To object',
+        'hub.toNew': 'To a new object',
+        'hub.newName': 'New object title',
+        'hub.newAddress': 'New object address',
+        'hub.cancel': 'Cancel',
+        'hub.moved': 'Moved',
+        'hub.skipped': 'Not moved',
+        'hub.readonly': 'The hub is read-only: view and sort only',
+        'hub.markAll': 'Select all',
+        'hub.clear': 'Clear selection',
+        'hub.selected': 'selected',
       },
     }
 
@@ -341,7 +375,7 @@ window.__ModuleLoader__.load({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            method: 'photo',
+            method: version === 'hub' ? 'hubPhoto' : 'photo',
             sessionId, folder, photo, version,
             ...variant === undefined ? {} : { variant },
           }),
@@ -362,6 +396,237 @@ window.__ModuleLoader__.load({
         }
       }, [sessionId, folder, photo, version, revision, variant])
       return { url, failed }
+    }
+
+    /**
+     * Кадр хаба: миниатюра, id, отметка выбора.
+     *
+     * Хаб — только просмотр и выбор: здесь нет ни модели, ни корзины, ни
+     * вариантов. Отметка нужна, чтобы одним действием разложить кадры по
+     * объектам.
+     */
+    function HubTile({ sessionId, photo, selected, checked, onOpen, onToggle, revision }) {
+      const { url } = usePhotoUrl(sessionId, '', photo.name, 'hub', revision)
+      return h('div', { className: 'tile' + (selected ? ' active' : '') },
+        h('button', {
+          className: 'photo', title: 'Кадр ' + photo.id, 'aria-label': 'Кадр ' + photo.id,
+          'aria-current': selected, onClick: () => onOpen(photo.name),
+        },
+        url ? h('img', { className: 'thumb', src: url, alt: 'Кадр ' + photo.id }) : h('span', { className: 'thumb' }),
+        h('span', { className: 'foot' }, photo.id || photo.name)),
+        h('button', {
+          className: 'tick', title: checked ? 'Снять отметку ' + photo.id : 'Отметить кадр ' + photo.id,
+          'aria-label': (checked ? 'Снять отметку ' : 'Отметить кадр ') + photo.id,
+          'aria-pressed': checked, onClick: () => onToggle(photo.name),
+        }, checked ? '✓' : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16' },
+          h('rect', { x: 2, y: 2, width: 12, height: 12, rx: 3, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 }))))
+    }
+
+    const lookHub = `
+    .fs13.hub{display:flex;flex-direction:column;gap:12px;padding:16px 18px;overflow:hidden;height:100%;min-height:0}
+    .fs13 .hubhead{display:flex;align-items:center;gap:10px;flex:none;min-width:0}
+    .fs13 .hubhead .title{flex:none}
+    .fs13 .hubhead .meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .hubbody{display:grid;grid-template-columns:minmax(0,1fr) clamp(230px,25cqw,320px);gap:16px;flex:1;min-height:0}
+    .fs13 .hubgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start;overflow:auto;min-height:0;padding-right:2px}
+    .fs13 .hubgrid .thumb{height:108px;width:100%;object-fit:cover}
+    .fs13 .hubside{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0;background:#202326;border-radius:14px;padding:14px}
+    .fs13 .hubside .view{width:100%;min-height:0;flex:1;display:grid;place-items:center;background:#101214;border-radius:10px;overflow:hidden}
+    .fs13 .hubside .view img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+    .fs13 .hubside .view .empty{font-size:12px;color:var(--muted);padding:18px;text-align:center}
+    .fs13 .hubside textarea{min-height:0}
+    .fs13 .hubside .hublist{display:flex;gap:6px;flex-wrap:wrap}
+    .fs13 .hubside .note{font-size:11px;line-height:1.45;color:var(--muted)}
+    .fs13 .hubside .warn{font-size:12px;color:#f1c27d}
+    .fs13 .hubside .new{display:flex;flex-direction:column;gap:8px}
+    .fs13 .hubside input{background:#141719;border-radius:9px;padding:9px 10px}
+    .fs13 .hubside select{font:inherit;font-size:13px;color:var(--dsw-alias-label-primary);background:#181b1e;border:0;border-radius:9px;padding:9px 10px;outline:none;max-width:100%}
+    .fs13 .hubside button{background:#2b3033;color:#e3e6e8}
+    .fs13 .hubside button.primary{background:var(--mint);color:#132d26;font-weight:600}
+    .fs13 .hubgrid .tile .foot{left:4px;bottom:4px;padding:2px 6px}
+    @container fest (max-width:560px){.fs13 .hubbody{grid-template-columns:minmax(0,1fr)}.fs13 .hubside{order:-1;max-height:46%;flex:none}.fs13 .hubgrid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}.fs13 .hubgrid .thumb{height:84px}}
+    `
+
+    /**
+     * Экран хаба: только просмотр и раскладка по объектам.
+     *
+     * Здесь нет ни поля задания, ни модели, ни генерации, ни корзины — это
+     * место сортировки, а не объект. Кадры выбираются отметками и уходят в
+     * выбранный объект (или в новый), переносясь из хаба.
+     */
+    function HubScreen({ sessionId, t, invoke, onBack }) {
+      const [state, setState] = React.useState(undefined)
+      const [error, setError] = React.useState(undefined)
+      const [opened, setOpened] = React.useState(undefined)
+      const [checked, setChecked] = React.useState(() => new Set())
+      const [revision, setRevision] = React.useState(0)
+      const [busy, setBusy] = React.useState(false)
+      const [target, setTarget] = React.useState('')
+      const [creating, setCreating] = React.useState(false)
+      const [name, setName] = React.useState('')
+      const [address, setAddress] = React.useState('')
+      const [report, setReport] = React.useState(undefined)
+      const alive = React.useRef(true)
+
+      const load = React.useCallback(async () => {
+        try {
+          const value = await invoke('hub', { sessionId })
+          if (!alive.current) return
+          setState(value)
+          setError(undefined)
+          setChecked(previous => new Set([...previous].filter(item => value.photos.some(photo => photo.name === item))))
+        } catch (failure) {
+          if (alive.current) setError(failure.message)
+        }
+      }, [invoke, sessionId])
+
+      React.useEffect(() => {
+        alive.current = true
+        load()
+        return () => { alive.current = false }
+      }, [load])
+
+      const current = state?.photos.find(photo => photo.name === opened) ?? state?.photos[0]
+      const big = usePhotoUrl(sessionId, '', current?.name ?? '', 'hub', revision)
+      const selected = [...checked].map(name => state?.photos.find(photo => photo.name === name)).filter(Boolean)
+
+      const toggle = (name) => setChecked(previous => {
+        const next = new Set(previous)
+        if (next.has(name)) next.delete(name)
+        else next.add(name)
+        return next
+      })
+
+      const move = async () => {
+        if (busy) return
+        if (selected.length === 0) return
+        if (!creating && target === '') return
+        if (creating && name.trim() === '') return
+        setBusy(true)
+        setError(undefined)
+        setReport(undefined)
+        try {
+          const result = await invoke('moveHub', {
+            sessionId,
+            photos: selected.map(photo => photo.name),
+            ...(creating ? { name: name.trim(), address: address.trim() } : { folder: target }),
+          })
+          setReport(result)
+          setChecked(new Set())
+          setOpened(undefined)
+          if (creating) { setName(''); setAddress(''); setCreating(false) }
+          await load()
+          setRevision(value => value + 1)
+        } catch (failure) {
+          setError(failure.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      if (state === undefined) {
+        return h('div', { style: { padding: 24, fontSize: 13, color: T.quiet } },
+          error === undefined ? t('panel.loading') : `${t('panel.error')}: ${error}`)
+      }
+
+      return h('div', { className: 'fs13 hub' },
+        h('style', null, styles13 + lookHub),
+        h('div', { className: 'hubhead' },
+          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          h('div', { className: 'title cut' }, t('hub.title')),
+          h('div', { className: 'meta', title: state.path },
+            selected.length > 0 ? selected.length + ' ' + t('hub.selected') : t('hub.hint')),
+          h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load }),
+          h(IconButton, {
+            name: 'folder', label: t('panel.openFolder'),
+            onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
+          })),
+        h('div', { className: 'hubbody' },
+          h('div', { className: 'hubgrid' },
+            state.photos.length === 0
+              ? h('div', { className: 'note', style: { gridColumn: '1/-1', padding: '12px 4px' } },
+                  h('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('hub.empty')),
+                  t('hub.emptyHint'))
+              : state.photos.map(photo => h(HubTile, {
+                  key: photo.name, sessionId, photo, revision,
+                  selected: current?.name === photo.name,
+                  checked: checked.has(photo.name),
+                  onOpen: setOpened, onToggle: toggle,
+                }))),
+          h('aside', { className: 'hubside' },
+            h('div', { className: 'view' },
+              current === undefined
+                ? h('div', { className: 'empty' }, t('hub.select'))
+                : big.url
+                  ? h('img', { src: big.url, alt: 'Кадр ' + (current.id || current.name) })
+                  : h('div', { className: 'empty' }, big.failed ? t('panel.photoFailed') : t('panel.loading'))),
+            current === undefined ? null : h('div', { className: 'note' },
+              h('strong', null, current.id || '—'), ' · ', current.title),
+            selected.length === 0
+              ? h('div', { className: 'note' }, t('hub.select'))
+              : h('div', { className: 'note' }, t('hub.selected') + ': ' + selected.length),
+            h('div', { className: 'hublist' },
+              h('button', {
+                type: 'button', disabled: busy || state.photos.length === 0,
+                onClick: () => setChecked(new Set(state.photos.map(photo => photo.name))),
+              }, t('hub.markAll')),
+              h('button', {
+                type: 'button', disabled: busy || checked.size === 0,
+                onClick: () => setChecked(new Set()),
+              }, t('hub.clear'))),
+            creating
+              ? h('div', { className: 'new' },
+                  h('input', {
+                    value: name, placeholder: t('hub.newName'), autoFocus: true,
+                    onChange: event => setName(event.target.value),
+                  }),
+                  h('input', {
+                    value: address, placeholder: t('hub.newAddress'),
+                    onChange: event => setAddress(event.target.value),
+                  }),
+                  h('div', { className: 'hublist' },
+                    h('button', {
+                      type: 'button', style: solid({ background: 'var(--mint)', color: '#132d26', fontWeight: 600, opacity: busy || selected.length === 0 || name.trim() === '' ? 0.55 : 1 }),
+                      disabled: busy || selected.length === 0 || name.trim() === '',
+                      onClick: move,
+                    }, busy ? t('panel.sending') : t('hub.toNew')),
+                    h('button', {
+                      type: 'button', disabled: busy,
+                      onClick: () => { setCreating(false); setError(undefined) },
+                    }, t('hub.cancel'))))
+              : h(React.Fragment, null,
+                  state.objects.length === 0
+                    ? h('div', { className: 'note' }, t('panel.emptyHint'))
+                    : h('div', { className: 'new' },
+                        h('select', {
+                          value: target, style: inputStyle,
+                          'aria-label': t('hub.toObject'),
+                          onChange: event => setTarget(event.target.value),
+                        },
+                        h('option', { value: '' }, t('hub.toObject') + '…'),
+                        state.objects.map(item => h('option', { key: item.folder, value: item.folder },
+                          item.title + (item.address && item.address !== item.title ? ' — ' + item.address : '')))),
+                        h('div', { className: 'hublist' },
+                          h('button', {
+                            type: 'button',
+                            style: solid({ background: 'var(--mint)', color: '#132d26', fontWeight: 600, opacity: busy || selected.length === 0 || target === '' ? 0.55 : 1 }),
+                            disabled: busy || selected.length === 0 || target === '',
+                            onClick: move,
+                          }, busy ? t('panel.sending') : t('hub.move')),
+                          h('button', {
+                            type: 'button', disabled: busy,
+                            onClick: () => { setCreating(true); setTarget(''); setError(undefined) },
+                          }, t('hub.toNew'))))),
+            h('div', { className: 'note' }, t('hub.readonly')),
+            error === undefined ? null : h('div', { className: 'warn' }, error),
+            report === undefined ? null : h('div', { className: 'note' },
+              h('strong', null, t('hub.moved') + ': '), report.moved.length,
+              report.skipped.length === 0
+                ? null
+                : h('div', null, t('hub.skipped') + ': ' +
+                    report.skipped.map(item => item.name + ' — ' + item.reason).join('; '))),
+            report === undefined ? null : h('div', { className: 'note' },
+              report.moved.map(item => item.to).join(', ')))))
     }
 
     /** Строка объекта в списке: миниатюра первого кадра и данные. */
@@ -1093,6 +1358,7 @@ window.__ModuleLoader__.load({
     function FestralPanel({ sessionId, t, call: invoke }) {
       const [state, setState] = React.useState({ phase: 'loading' })
       const [opened, setOpened] = React.useState(undefined)
+      const [hub, setHub] = React.useState(false)
       const [creating, setCreating] = React.useState(false)
       const [name, setName] = React.useState('')
       const [address, setAddress] = React.useState('')
@@ -1144,6 +1410,10 @@ window.__ModuleLoader__.load({
           onBind: async () => { await invoke('bind', { sessionId }); await load() },
         })
       }
+      if (hub) {
+        return h(ErrorBoundary, null,
+          h(HubScreen, { sessionId, t, invoke, onBack: () => { setHub(false); load() } }))
+      }
       if (opened !== undefined) {
         return h(ErrorBoundary, null,
           h(ObjectScreen, {
@@ -1175,8 +1445,7 @@ window.__ModuleLoader__.load({
         })),
 
         creating
-          ? h('div', { style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
-              h('input', {
+          ? h('div', { style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },              h('input', {
                 value: name, placeholder: t('panel.createHint'), autoFocus: true,
                 onChange: (event) => setName(event.target.value), style: inputStyle,
               }),
@@ -1215,6 +1484,18 @@ window.__ModuleLoader__.load({
             display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:2,alignContent:'start',container:'catalog28 / inline-size',
           },
         },h('style',null,look17),
+        value.hub?.exists
+          ? h('button', {
+              type: 'button',
+              className: 'apt17 hubrow',
+              onClick: () => setHub(true),
+            },
+            h('span', null, h(Icon, { name: 'folder', size: 22 })),
+            h('span', { className: 'info28' },
+              h('strong', null, t('hub.title')),
+              h('small', null, t('hub.hint'))),
+            h('small', { className: 'count28' }, 'Кадров · ' + value.hub.photos))
+          : null,
         value.objects.length === 0
           ? h('div', { style: { padding: '12px 4px', fontSize: 12, lineHeight: 1.5, color: T.quiet } },
               h('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('panel.empty')),
