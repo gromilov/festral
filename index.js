@@ -1614,6 +1614,103 @@ export class FestralService {
   }
 
   /**
+   * Прочитать личную методику рабочей области.
+   *
+   * У каждого менеджера свой агент и своя рабочая область, поэтому опыт не
+   * общий: то, что верно для элитной квартиры, неверно для хрущёвки. Методика
+   * лежит рядом с привязкой и не перезаписывается обновлением плагина.
+   * @param sessionId - сессия.
+   * @returns текст методики или пустая строка, если её ещё нет.
+   */
+  async readMethod(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    try {
+      return await readFile(this.methodPath(root), 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return ''
+      throw new FestralError('festral/method-unreadable', `Методика не читается: ${error.message}`)
+    }
+  }
+
+  /** Путь к личной методике рабочей области. */
+  methodPath(root) {
+    return join(root, BIND_DIR, 'методика.md')
+  }
+
+  /**
+   * Дописать наблюдение в личную методику.
+   *
+   * Только дописывание: неудачные записи не удаляются — именно из них видно,
+   * какая модель врёт. Слой («что проверено», «что работает», «что не работает»)
+   * выбирает сам агент, чтобы файл не превращался в свалку.
+   * @param sessionId - сессия.
+   * @param entry - запись: слой, наблюдение, кадр, модель, оценка.
+   * @returns куда записано.
+   */
+  async appendMethod(sessionId, entry) {
+    const root = this.workspaceOf(sessionId)
+    const dir = join(root, BIND_DIR)
+    await mkdir(dir, { recursive: true })
+    const file = this.methodPath(root)
+    let current = ''
+    try {
+      current = await readFile(file, 'utf8')
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      // Первая запись заводит файл с понятной шапкой, а не с пустоты.
+      current = [
+        '# Методика рабочей области',
+        '',
+        'Личный опыт этого агента: какие модели годятся, какие задания дают',
+        'результат, где рынок ошибается. Плагин этот файл не перезаписывает.',
+        '',
+        '## Что проверено',
+        '',
+        '## Что работает',
+        '',
+        '## Что не работает',
+        '',
+      ].join('\n')
+    }
+
+    const layer = String(entry.layer ?? 'проверено').trim()
+    const title = { 'проверено': '## Что проверено', 'работает': '## Что работает', 'не работает': '## Что не работает' }[layer]
+      ?? '## Что проверено'
+
+    const when = new Date().toISOString().slice(0, 10)
+    const head = [
+      '',
+      `### ${when}${entry.object === undefined ? '' : ` · ${entry.object}`}`
+      + (entry.photo === undefined ? '' : ` · кадр ${entry.photo}`)
+      + (entry.variant === undefined ? '' : ` · ${entry.variant}`),
+      entry.model === undefined ? '' : `Модель: ${entry.model}.`,
+      String(entry.note ?? '').trim(),
+    ].filter(line => line !== '').join('\n')
+
+    // Вставляем в конец нужного слоя, а не в конец файла: иначе запись
+    // «что не работает» окажется под «что работает» и файл перестанет читаться.
+    const lines = current.split('\n')
+    const at = lines.findIndex(line => line.trim() === title)
+    let next
+    if (at === -1) {
+      next = `${current.trimEnd()}\n\n${title}\n${head}\n`
+    } else {
+      // Конец слоя — следующий заголовок второго уровня или конец файла.
+      let end = lines.length
+      for (let i = at + 1; i < lines.length; i += 1) {
+        if (/^## /u.test(lines[i])) { end = i; break }
+      }
+      const before = lines.slice(0, end).join('\n').trimEnd()
+      const after = lines.slice(end).join('\n')
+      next = after.trim() === ''
+        ? `${before}\n${head}\n`
+        : `${before}\n${head}\n\n${after.trimStart()}`
+    }
+    await writeFile(file, next, 'utf8')
+    return { path: file, layer, total: next.length }
+  }
+
+  /**
    * Состояние рабочего стола целиком: привязка, объекты, очередь.
    * @param sessionId - сессия.
    * @returns сводка для панели.
@@ -1762,6 +1859,19 @@ export const name = 'festral'
 export const inject = ['sessions', 'tools', 'connection']
 
 /**
+ * Навык плагина: методика работы с объектами и кадрами.
+ *
+ * Регистрируется из самого плагина, а не лежит в `.dsh/skills`: тогда он едет
+ * вместе с версией кода и не расходится с ним. Файл тот же, что в репозитории —
+ * `skills/festral/SKILL.md`, поэтому человек читает то же, что и агент.
+ *
+ * Тело читается при загрузке плагина, а не при каждом запросе: навык нужен
+ * редко и целиком, а держать его в памяти дешевле, чем читать диск на каждый
+ * взгляд агента в каталог.
+ */
+const SKILL_FILE = new URL('./skills/festral/SKILL.md', import.meta.url)
+
+/**
  * Значения конфигурации по умолчанию.
  *
  * Схема `Config` намеренно не объявляется: без пакета schemastery она не
@@ -1785,6 +1895,42 @@ export function apply(ctx, config = {}) {
   ctx.provide('festral', service)
   registerChannel(ctx, service)
   registerTools(ctx, service)
+  registerSkill(ctx)
+}
+
+/**
+ * Зарегистрировать навык плагина.
+ *
+ * Навык едет вместе с кодом: одна версия — один набор наработок, и они не
+ * расходятся с тем, что реально умеет плагин. Человек, скачавший плагин,
+ * получает и методику, а не только инструменты.
+ *
+ * Если службы навыков в сборке нет — плагин работает дальше без навыка:
+ * отсутствие каталога не должно ломать сам рабочий стол.
+ * @param ctx - контекст плагина.
+ */
+function registerSkill(ctx) {
+  ctx.inject(['skills'], (inner) => {
+    inner.effect(async () => {
+      let content
+      try {
+        content = await readFile(SKILL_FILE, 'utf8')
+      } catch (error) {
+        ctx.logger?.warn?.(`festral: навык не прочитан: ${error.message}`)
+        return () => {}
+      }
+      // Из файла берём только тело: имя и описание задаём здесь, чтобы они не
+      // зависели от правок человека в шапке файла.
+      const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/u, '')
+      return inner.skills.register({
+        name: 'festral',
+        description: 'Работа с объектами и кадрами Festral: где лежат данные, что нельзя делать с оригиналом, как проверять работу модели и как вести свою методику в рабочей области.',
+        whenToUse: 'Задача про фотографии объектов недвижимости, очистку кадров моделью, выбор варианта, надпись на фото или оценку того, сохранилась ли квартира после генерации.',
+        content: body,
+        invocation: { modelInvocable: true, userInvocable: true },
+      })
+    }, 'festral: навык')
+  })
 }
 
 /** Маршрут панели внутри общего канала `/api`. */
@@ -1910,6 +2056,17 @@ async function dispatch(service, request, signal) {
       return service.renamePhoto(request.sessionId, request.folder, request.photo, request.title)
     case 'openFolder':
       return service.openFolder(request.sessionId, request.folder)
+    case 'method':
+      return { text: await service.readMethod(request.sessionId) }
+    case 'note':
+      return service.appendMethod(request.sessionId, {
+        layer: request.layer,
+        note: request.note,
+        object: request.object,
+        photo: request.photo,
+        variant: request.variant,
+        model: request.model,
+      })
     case 'upload':
       return service.uploadPhoto(
         request.sessionId, request.folder, request.name, request.base64,
@@ -2253,6 +2410,65 @@ function registerTools(ctx, service) {
       },
       async execute() {
         return { models: await service.models() }
+      },
+    })
+
+    add({
+      name: 'read_method',
+      description: 'Прочитать личную методику этой рабочей области: какие модели годятся, какие задания дают результат, где был подвох. Читай в начале работы, чтобы не повторять прошлых ошибок.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: { text: { type: 'string' } },
+          required: ['text'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.text.trim() === ''
+          ? 'Методики ещё нет. Заведи её первой же записью через note_lesson.'
+          : value.text),
+      },
+      async execute(_args, exec) {
+        return { text: await service.readMethod(exec.agent.id) }
+      },
+    })
+
+    add({
+      name: 'note_lesson',
+      description: 'Записать наблюдение в личную методику рабочей области: что проверил, что вышло, что решил. Только проверенные факты с привязкой к кадру. Правило, выведенное из нескольких фактов, предлагай человеку, а не вноси молча.',
+      parameters: {
+        layer: {
+          type: 'string',
+          enum: ['проверено', 'работает', 'не работает'],
+          description: 'Слой: разовый факт, подтверждённое правило или то, что подводило',
+        },
+        note: { type: 'string', required: true, description: 'Что проверил, что вышло, что решил' },
+        object: { type: 'string', description: 'Объект, к которому относится наблюдение' },
+        photo: { type: 'string', description: 'Кадр' },
+        variant: { type: 'string', description: 'Вариант генерации' },
+        model: { type: 'string', description: 'Модель, которой делали' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string' },
+            layer: { type: 'string' },
+          },
+          required: ['path', 'layer'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(`Записано в методику (${value.layer}): ${value.path}`),
+      },
+      async execute(args, exec) {
+        return service.appendMethod(exec.agent.id, {
+          layer: args.layer,
+          note: args.note,
+          object: args.object,
+          photo: args.photo,
+          variant: args.variant,
+          model: args.model,
+        })
       },
     })
 
