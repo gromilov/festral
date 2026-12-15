@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-29'
+    const BUILD = 'ui-30'
 
     /**
      * Ловушка ошибок.
@@ -143,6 +143,9 @@ window.__ModuleLoader__.load({
         'hub.markAll': 'Выбрать все',
         'hub.clear': 'Снять выбор',
         'hub.selected': 'выбрано',
+        'hub.faceTitle': 'Я Кашлак',
+        'hub.faceText': 'Здесь кадры ждут своего дома. Смотри, отмечай галочками и раскладывай по объектам. Если объект ещё не заведён — выбери кадры и создай новый прямо отсюда. А редактировать хаб нельзя: это место сортировки.',
+        'hub.faceSign': '🖤 🐾',
       },
       en: {
         'type.label': 'Festral',
@@ -216,6 +219,9 @@ window.__ModuleLoader__.load({
         'hub.markAll': 'Select all',
         'hub.clear': 'Clear selection',
         'hub.selected': 'selected',
+        'hub.faceTitle': 'I am Kashlak',
+        'hub.faceText': 'Photos wait here for their home. Look, tick them and sort them into objects. If an object does not exist yet, select photos and create one right here. Editing the hub is not allowed: this is a sorting place.',
+        'hub.faceSign': '🖤 🐾',
       },
     }
 
@@ -427,6 +433,13 @@ window.__ModuleLoader__.load({
     .fs13 .hubhead{display:flex;align-items:center;gap:10px;flex:none;min-width:0}
     .fs13 .hubhead .title{flex:none}
     .fs13 .hubhead .meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .hubbanner{flex:none;display:grid;grid-template-columns:clamp(124px,24cqw,188px) minmax(0,1fr);gap:16px;align-items:center;background:#1d2124;border-radius:16px;padding:12px 16px 12px 12px;min-height:0}
+    .fs13 .hubfacebox{position:relative;width:100%;aspect-ratio:1/1;border-radius:12px;overflow:hidden;background:#101214}
+    .fs13 .hubface{width:100%;height:100%;object-fit:cover;display:block}
+    .fs13 .hubpoet{display:flex;flex-direction:column;gap:5px;min-width:0}
+    .fs13 .hubpoet-title{font-size:15px;font-weight:600;color:var(--mint);letter-spacing:-.2px}
+    .fs13 .hubpoet-text{font-size:12px;line-height:1.5;color:#d7dbdd}
+    .fs13 .hubpoet-sign{font-size:12px;color:var(--muted)}
     .fs13 .hubbody{display:grid;grid-template-columns:minmax(0,1fr) clamp(230px,25cqw,320px);gap:16px;flex:1;min-height:0}
     .fs13 .hubgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));grid-auto-rows:max-content;gap:10px;align-content:start;overflow:auto;min-height:0;padding-right:2px}
     .fs13 .hubgrid .thumb{height:108px;width:100%;object-fit:cover}
@@ -444,8 +457,57 @@ window.__ModuleLoader__.load({
     .fs13 .hubside button{background:#2b3033;color:#e3e6e8}
     .fs13 .hubside button.primary{background:var(--mint);color:#132d26;font-weight:600}
     .fs13 .hubgrid .tile .foot{left:4px;bottom:4px;padding:2px 6px}
-    @container fest (max-width:560px){.fs13 .hubbody{grid-template-columns:minmax(0,1fr)}.fs13 .hubside{order:-1;max-height:46%;flex:none}.fs13 .hubgrid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}.fs13 .hubgrid .thumb{height:84px}}
+    @container fest (max-width:560px){.fs13 .hubbody{grid-template-columns:minmax(0,1fr)}.fs13 .hubside{order:-1;max-height:46%;flex:none}.fs13 .hubgrid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}.fs13 .hubgrid .thumb{height:84px}.fs13 .hubbanner{grid-template-columns:72px minmax(0,1fr);gap:10px;padding:10px}.fs13 .hubpoet-title{font-size:14px}.fs13 .hubpoet-text{font-size:11px;line-height:1.45}}
+    @container fest (max-width:440px){.fs13 .hubbanner{grid-template-columns:60px minmax(0,1fr)}.fs13 .hubpoet-sign{display:none}}
     `
+
+    /**
+     * Лицо хаба: оживший портрет Кашлак.
+     *
+     * Видео тянется POST-запросом к службе и превращается в blob-URL: `<video>`
+     * умеет только GET. Звук выключен, автозапуск и зацикливание — это фон
+     * баннера, а не ролик, который смотрят. Пока видео грузится, на его месте
+     * стоит постер, поэтому баннер не мигает пустотой.
+     */
+    function HubFace({ revision }) {
+      const [video, setVideo] = React.useState(undefined)
+      const [poster, setPoster] = React.useState(undefined)
+      React.useEffect(() => {
+        let live = true
+        const created = []
+        const load = async (name, kind) => {
+          const response = await fetch('api/festral', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ method: 'hubFace', name }),
+          })
+          if (!response.ok) return
+          const blob = await response.blob()
+          if (!live) return
+          const url = URL.createObjectURL(blob)
+          created.push(url)
+          if (kind === 'video') setVideo(url)
+          else setPoster(url)
+        }
+        load('kashlak.mp4', 'video').catch(() => {})
+        load('kashlak-poster.webp', 'poster').catch(() => {})
+        return () => {
+          live = false
+          for (const url of created) URL.revokeObjectURL(url)
+        }
+      }, [revision])
+      return h('video', {
+        className: 'hubface',
+        src: video,
+        poster,
+        autoPlay: true,
+        loop: true,
+        muted: true,
+        playsInline: true,
+        preload: 'auto',
+        'aria-label': 'Кашлак в мастерской у чашки',
+      })
+    }
 
     /**
      * Экран хаба: только просмотр и раскладка по объектам.
@@ -541,6 +603,12 @@ window.__ModuleLoader__.load({
             name: 'folder', label: t('panel.openFolder'),
             onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
           })),
+        h('div', { className: 'hubbanner' },
+          h('div', { className: 'hubfacebox' }, h(HubFace, { revision })),
+          h('div', { className: 'hubpoet' },
+            h('div', { className: 'hubpoet-title' }, t('hub.faceTitle')),
+            h('div', { className: 'hubpoet-text' }, t('hub.faceText')),
+            h('div', { className: 'hubpoet-sign' }, t('hub.faceSign')))),
         h('div', { className: 'hubbody' },
           h('div', { className: 'hubgrid' },
             state.photos.length === 0

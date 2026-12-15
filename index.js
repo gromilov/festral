@@ -21,6 +21,12 @@ const BIND_DIR = '.фестрал'
 const BIND_FILE = 'привязка.json'
 /** Стандартная папка сортировки: только просмотр и раскладка по объектам. */
 const HUB_DIR = 'Хаб'
+/** Лицо хаба: оживший портрет Кашлак и его постер. */
+const ASSET_DIR = fileURLToPath(new URL('./assets/', import.meta.url))
+const ASSETS = new Map([
+  ['kashlak.mp4', { file: 'kashlak.mp4', type: 'video/mp4' }],
+  ['kashlak-poster.webp', { file: 'kashlak-poster.webp', type: 'image/webp' }],
+])
 /** Карточка объекта. */
 const CARD_FILE = 'объект.md'
 /** Папка оригиналов. */
@@ -711,6 +717,28 @@ export class FestralService {
         'festral/hub-readonly',
         'Хаб — место сортировки. Здесь можно только смотреть и раскладывать кадры по объектам.',
       )
+    }
+  }
+
+  /**
+   * Лицо хаба: видео Кашлак или его постер.
+   *
+   * Байты отдаются сырыми, как кадр: браузеру нужен поток, а не base64 в JSON.
+   * Видео лежит в плагине, поэтому видно в любой рабочей области, а не только
+   * в той, где живёт Кашлак.
+   * @param name - имя файла (`kashlak.mp4` или `kashlak-poster.webp`).
+   * @returns буфер и тип.
+   */
+  async hubFaceBytes(name) {
+    const asset = ASSETS.get(String(name ?? '').trim())
+    if (asset === undefined) {
+      throw new FestralError('festral/no-face', `Нет лица хаба: ${name}`)
+    }
+    try {
+      const bytes = await readFile(join(ASSET_DIR, asset.file))
+      return { bytes, type: asset.type }
+    } catch (error) {
+      throw new FestralError('festral/no-face', `Лицо хаба не прочитано: ${error.message}`)
     }
   }
 
@@ -2242,7 +2270,22 @@ function registerChannel(ctx, service) {
           })
         }
       }
-  try {
+      // Лицо хаба: видео Кашлак или постер. Тоже сырыми байтами.
+      if (payload?.method === 'hubFace') {
+        try {
+          const { bytes, type } = await service.hubFaceBytes(payload.name)
+          return new Response(bytes, {
+            status: 200,
+            headers: { 'content-type': type, 'cache-control': 'no-store' },
+          })
+        } catch (error) {
+          return new Response(String(error instanceof Error ? error.message : error), {
+            status: 404,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          })
+        }
+      }
+      try {
         const value = await dispatch(service, payload ?? {}, request.signal)
         return json({ ok: true, value })
       } catch (error) {
