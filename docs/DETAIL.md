@@ -101,6 +101,11 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 **Навык `festral`** — `skills/festral/SKILL.md`, читается при активации плагина
 и регистрируется в `ctx.skills`. Общая часть для всех, кто поставил плагин.
 
+**Навыки `festral-geophoto` и `festral-hub`** — поиск дома по EXIF GPS и
+разбор хаба по домам. Второй описывает порядок `hub_photos` → `sort_hub` (план)
+→ визуальная проверка → `move_hub_photos`/`set_object_coords` и границы
+эвристики. Полная методика с разбором 103 кадров — `docs/МЕТОДИКА-ХАБА.md`.
+
 ## Где данные
 
 ```
@@ -149,7 +154,9 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 `list_objects`, `create_object`, `add_photos`, `list_photos`, `clean_room`,
 `apply_watermark`, `list_models`, `object_status`, `read_method`,
 `note_lesson`, `hub_photos`, `sort_hub`, `move_hub_photos`, `map_objects`,
-`set_object_coords`, `set_object_address`.
+`set_object_coords`, `set_object_address`. Полная методика разбора хаба —
+в навыке `festral-hub` (`skills/festral-hub/SKILL.md`) и в
+`docs/МЕТОДИКА-ХАБА.md`.
 
 **Осторожно с `sort_hub`.** Это эвристика: кадр с GPS относится к ближайшему
 историческому (деревянному/малоэтажному или `historic`) дому из OSM в

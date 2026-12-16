@@ -2809,6 +2809,12 @@ const SKILLS = [
     description: 'Поиск конкретных фотографий среди фотографий города по EXIF GPS: найти нужный дом по координатам, проверить его глазами и честно назвать оговорки.',
     whenToUse: 'Нужно найти дом или объект на коллекции фотографий с геометками, сравнить кадры с эталоном, разобраться, какой из ближайших кадров показывает именно это здание.',
   },
+  {
+    name: 'festral-hub',
+    file: new URL('./skills/festral-hub/SKILL.md', import.meta.url),
+    description: 'Разбор хаба Festral по домам: как читать GPS кадров, строить план раскладки, проверять дом глазами по табличкам и фасадам, переносить кадры и не выдавать эвристику за доказательство.',
+    whenToUse: 'В хабе лежат неразобранные кадры с геометками или адресами, нужно разложить их по домам, создать объекты, записать координаты и адреса, либо понять, почему кадр остался в хабе.',
+  },
 ]
 
 /**
@@ -2867,6 +2873,11 @@ function registerSkill(ctx) {
           name: definition.name,
           description: definition.description,
           whenToUse: definition.whenToUse,
+          // Поля `source` и `provider` обязательны: без них навык
+          // показывается в каталоге, но при загрузке падает с
+          // «source must be a string». Проверено на живом DSH.
+          source: 'runtime',
+          provider: 'festral',
           content: body,
           invocation: { modelInvocable: true, userInvocable: true },
         })
