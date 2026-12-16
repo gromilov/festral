@@ -1339,7 +1339,7 @@ window.__ModuleLoader__.load({
     .fs13 .searchbar input:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
     .fs13 .searchbar button{flex:none;min-height:38px;padding:6px 12px;background:#25292c;color:#e3e6e8}
     .fs13 .tresults{display:flex;flex-direction:column;gap:6px;overflow:auto;min-height:0;padding-right:2px}
-    .fs13 .tresult{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;width:100%;text-align:left;background:#202326;border-radius:11px;padding:10px 12px;min-height:0;height:auto}
+    .fs13 .tresult{display:flex;flex:none;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;width:100%;text-align:left;background:#202326;border-radius:11px;padding:10px 12px;min-height:0;height:auto}
     .fs13 .tresult:hover{background:#282d31}
     .fs13 .tresult .thead{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
     .fs13 .tresult .thead strong{font-size:13px;flex:none}
