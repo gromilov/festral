@@ -25,6 +25,33 @@
 отвечает `festral/hub-readonly` на любую правку хаба и не показывает его среди
 объектов.
 
+**Карта объектов (сборка `ui-37`).** Полноэкранный экран `MapScreen`,
+открывается кнопкой-иконкой карты в шапке списка и хаба. Данные —
+`mapObjects`: координаты из поля `координаты` карточки (`source: "card"`),
+иначе из EXIF первого исходника (`source: "exif"`). Точка EXIF — место
+съёмки, а не крыша дома; это подписано в списке и в попапе.
+
+OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstreetmap.org`.
+Код Leaflet лежит в `assets/leaflet/` и отдаётся маршрутом `hubFace` по
+белому списку `ASSETS` (`leaflet.js`, `leaflet.css`, `leaflet-LICENSE`);
+запасной путь — unpkg. Маркеры — `L.circleMarker`, не дефолтные иконки:
+картинок к ним в ассетах нет. Клик по маркеру — попап с названием, адресом,
+числом фото и кнопкой «Открыть объект»: iframe шлёт
+`postMessage({ __festralMap: true, action: 'open', folder })`, `MapScreen`
+ловит и переключает панель на `ObjectScreen`. Есть «Показать все» и список
+объектов с координатами и без.
+
+Яндекс-вид — `iframe` на `https://yandex.ru/map-widget/v1/` с тайлами и
+маркерами Яндекса. **Подвох:** виджет принимает точки в порядке
+«долгота,широта» и разделяет их `~`; повторные `pt=` он показывает одной
+меткой. Средство проверки — скриншот; параметр `z` считается по размаху
+координат. Своих попапов у Яндекса нет, кнопка «Открыть объект» — в списке
+справа.
+
+Узкая панель (`@container fest (max-width:540px)`): карта сверху, список
+объектов снизу. В списке объектов без координат показываются `missing` —
+объекты без `координаты` и без GPS в исходниках.
+
 **Экран узла (`HubNode`).** `iframe.nodeframe` грузит
 `https://syndicate.su/lYoXUbKl2` как есть: это база живого опыта и её
 интерфейс, а не пересказ. Узел встроен в `lookPanel`: при ширине панели от
@@ -108,12 +135,28 @@
 `applyWatermark`, `renamePhoto`, `openFolder`, `readMethod`, `appendMethod`.
 Хаб: `hubState`, `ensureHub`, `moveHubPhotos`, `hubPhotoBytes`; маршруты
 `hub`, `ensureHub`, `moveHub`, `hubPhoto`; запрет — `assertNotHub`.
+Кадры хаба отдают GPS из EXIF (`hubPhotosOf` читает первые 512 КБ файла).
+Карта и адрес: `mapObjects` (маршрут `mapObjects`), `setObjectCoordinates`
+(`setCoordinates`), `setObjectAddress` (`setAddress`); `listObjects` и
+`objectDetail` возвращают `coordinates`, карточка хранит поле `координаты`
+строкой «широта, долгота». Раскладка по домам — `sortHub` (без `apply`
+только план; с `apply` создаёт объекты и зовёт `moveHubPhotos`). Overpass
+перебирает три зеркала с таймаутом 20 с на попытку: публичный
+`overpass-api.de` часто отвечает 502.
 
 ## Инструменты агента
 
 `list_objects`, `create_object`, `add_photos`, `list_photos`, `clean_room`,
 `apply_watermark`, `list_models`, `object_status`, `read_method`,
-`note_lesson`.
+`note_lesson`, `hub_photos`, `sort_hub`, `move_hub_photos`, `map_objects`,
+`set_object_coords`, `set_object_address`.
+
+**Осторожно с `sort_hub`.** Это эвристика: кадр с GPS относится к ближайшему
+историческому (деревянному/малоэтажному или `historic`) дому из OSM в
+пределах 60 м; если такого нет — к ближайшему зданию с номером. Она не
+доказывает дом: GPS — точка съёмки, рядом бывают современные многоэтажки,
+одна вывеска может оказаться у другого адреса. План проверяется глазами до
+`apply`; спорные кадры остаются в хабе.
 
 Сессия инструменту не передаётся — `exec.agent.id`. В панели передаётся
 `sessionId` явно.

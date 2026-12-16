@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-36'
+    const BUILD = 'ui-37'
 
     /**
      * Ловушка ошибок.
@@ -153,6 +153,29 @@ window.__ModuleLoader__.load({
         'hub.nodeTitle': 'Кашлак · Прочесть глазами',
         'hub.nodeExternal': 'Открыть в новой вкладке',
         'hub.nodeHint': 'Узел Кашлак — база живого опыта и её интерфейс. Это страница Ткани, встроенная в панель.',
+        'map.title': 'Карта объектов',
+        'map.open': 'Карта объектов',
+        'map.close': 'Закрыть карту',
+        'map.osm': 'OpenStreetMap',
+        'map.yandex': 'Яндекс Карты',
+        'map.fit': 'Показать все',
+        'map.loading': 'Читаю координаты объектов…',
+        'map.empty': 'У объектов пока нет координат',
+        'map.emptyHint': 'Координаты берутся из EXIF кадров или из поля «координаты» в объект.md.',
+        'map.photos': 'фото',
+        'map.openObject': 'Открыть объект',
+        'map.openYandex': 'Открыть в Яндекс.Картах',
+        'map.sourceCard': 'точка из карточки',
+        'map.sourceExif': 'точка съёмки по EXIF',
+        'map.attribution': '© OpenStreetMap contributors',
+        'map.osmShort': 'OSM',
+        'map.yandexShort': 'Яндекс',
+        'map.objects': 'объектов',
+        'map.side': 'Объекты',
+        'map.focus': 'Показать на карте',
+        'map.missing': 'Без координат',
+        'map.loadFailed': 'Карта не загрузилась',
+        'map.listEmpty': 'Объектов с координатами нет',
       },
       en: {
         'type.label': 'Festral',
@@ -236,6 +259,29 @@ window.__ModuleLoader__.load({
         'hub.nodeTitle': 'Kashlak · Read with your eyes',
         'hub.nodeExternal': 'Open in a new tab',
         'hub.nodeHint': 'Kashlak’s node is her live experience base and interface. This is a Tkan page embedded in the panel.',
+        'map.title': 'Object map',
+        'map.open': 'Object map',
+        'map.close': 'Close map',
+        'map.osm': 'OpenStreetMap',
+        'map.yandex': 'Yandex Maps',
+        'map.fit': 'Fit all',
+        'map.loading': 'Reading object coordinates…',
+        'map.empty': 'Objects have no coordinates yet',
+        'map.emptyHint': 'Coordinates come from photo EXIF or the “координаты” field in объект.md.',
+        'map.photos': 'photos',
+        'map.openObject': 'Open object',
+        'map.openYandex': 'Open in Yandex Maps',
+        'map.sourceCard': 'point from card',
+        'map.sourceExif': 'shooting point from EXIF',
+        'map.attribution': '© OpenStreetMap contributors',
+        'map.osmShort': 'OSM',
+        'map.yandexShort': 'Yandex',
+        'map.objects': 'objects',
+        'map.side': 'Objects',
+        'map.focus': 'Show on map',
+        'map.missing': 'No coordinates',
+        'map.loadFailed': 'The map failed to load',
+        'map.listEmpty': 'No objects with coordinates',
       },
     }
 
@@ -278,6 +324,7 @@ window.__ModuleLoader__.load({
       result: 'M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6',
       sparkle: 'M12 3v6M12 15v6M3 12h6M15 12h6',
       image: 'M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6',
+      map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14',
     }
 
     /**
@@ -688,7 +735,7 @@ window.__ModuleLoader__.load({
      * место сортировки, а не объект. Кадры выбираются отметками и уходят в
      * выбранный объект (или в новый), переносясь из хаба.
      */
-    function HubScreen({ initialPhoto, sessionId, t, invoke, onBack, onNode }) {
+    function HubScreen({ initialPhoto, sessionId, t, invoke, onBack, onNode, onMap }) {
       const [state, setState] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [opened, setOpened] = React.useState(initialPhoto)
@@ -792,6 +839,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'meta', title: state.path },
             t('hub.count') + ' · ' + state.photos.length),
           h(IconButton, { disabled:busy, name: 'refresh', label: t('panel.refresh'), onClick: load }),
+          onMap === undefined ? null : h(IconButton, { name: 'map', label: t('map.open'), onClick: onMap }),
           h(IconButton, {
             name: 'folder', label: t('panel.openFolder'),
             onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
@@ -857,6 +905,353 @@ window.__ModuleLoader__.load({
               report.skipped.length>0&&h('div',{className:'warn'},t('hub.skipped')+' · '+
                 report.skipped.map(item=>item.name+' — '+item.reason).join(', '))))))
 
+    }
+
+    /**
+     * Карта объектов.
+     *
+     * Карта — не картинка, а живой Leaflet в iframe с srcDoc. Код Leaflet
+     * приходит из самого плагина (whitelist `ASSETS` через `hubFace`), чтобы
+     * карта не зависела от внешнего CDN; снаружи идут только тайлы OSM.
+     * Запасной путь — CDN unpkg, если ассет не отдан.
+     *
+     * Клик по маркеру в OSM открывает попап, откуда объект открывается в
+     * панели: iframe шлёт postMessage, панель ловит его и переключает экран.
+     * Яндекс встраивается виджетом: свои маркеры и попапы у него уже есть,
+     * кнопка «Открыть объект» остаётся в списке рядом с картой.
+     */
+    const lookMap = `
+    .fs13.map{display:flex;flex-direction:column;gap:10px;padding:12px 16px;overflow:hidden;height:100%;min-height:0}
+    .fs13 .maphead{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+    .fs13 .maphead .title{flex:none}
+    .fs13 .maphead .meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+    .fs13 .maphead .viewh{display:flex;gap:2px;background:#202326;border-radius:9px;padding:2px;flex:none}
+    .fs13 .maphead .viewh button{min-height:26px;height:26px;padding:3px 9px;font-size:12px;color:#c9ced2}
+    .fs13 .maphead .viewh button[aria-pressed=true]{background:#2f3a37;color:var(--mint)}
+    .fs13 .mapbody{display:grid;grid-template-columns:minmax(0,1fr) clamp(200px,29cqw,300px);gap:12px;flex:1;min-height:0}
+    .fs13 .mapframe{position:relative;min-height:0;border-radius:14px;overflow:hidden;background:#101214}
+    .fs13 .mapframe iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#101214}
+    .fs13 .mapside{display:flex;flex-direction:column;gap:4px;overflow:auto;min-height:0;padding-right:2px}
+    .fs13 .mapside .fitb{flex:none;justify-content:center;min-height:34px;background:#25292c;color:#e3e6e8;font-size:12px}
+    .fs13 .mapside h4{margin:8px 2px 2px;font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.45px}
+    .fs13 .mapside .mapitem{display:flex;align-items:center;gap:2px;flex:none;min-width:0}
+    .fs13 .mapside .mrow{display:flex;align-items:center;gap:8px;flex:1;min-width:0;min-height:0;justify-content:flex-start;text-align:left;padding:7px 8px;border-radius:9px;background:#1e2225}
+    .fs13 .mapside .mrow:hover{background:#282d31}
+    .fs13 .mapside .mrow[aria-pressed=true]{background:#233b33}
+    .fs13 .mapside .dot{width:8px;height:8px;border-radius:50%;background:var(--mint);flex:none;box-shadow:0 0 0 2px rgba(13,16,18,.7)}
+    .fs13 .mapside .mtxt{min-width:0;display:flex;flex-direction:column;gap:1px;flex:1}
+    .fs13 .mapside .mtxt strong{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+    .fs13 .mapside .mtxt small{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+    .fs13 .mapside .mmiss{font-size:11px;color:var(--muted);padding:3px 8px;line-height:1.4;overflow-wrap:anywhere}
+    .fs13 .mapside .mnote{font-size:11px;color:var(--muted);padding:4px 4px 8px;line-height:1.45}
+    .fs13 .mapside .merr{font-size:12px;color:#f1c27d;padding:4px;line-height:1.45}
+    @container fest (max-width:540px){
+      .fs13.map{padding:10px 12px}
+      .fs13 .mapbody{grid-template-columns:1fr;grid-template-rows:minmax(180px,1fr) minmax(0,40%)}
+      .fs13 .maphead .viewh button{padding:3px 7px}
+    }
+    `
+    const LEAFLET_CDN = 'https://unpkg.com/leaflet@1.9.4/dist/'
+    const MAP_CSS = `
+    html,body,#map{height:100%;margin:0;background:#1a1d20}
+    .leaflet-container{background:#1a1d20;font:13px/1.45 "Segoe UI",sans-serif}
+    .mpop{min-width:170px;max-width:250px;font:13px/1.45 "Segoe UI",sans-serif}
+    .mpop b{display:block;font-size:14px;margin-bottom:3px}
+    .mpop small{display:block;font-size:11px;color:#a9afb4;margin-bottom:5px}
+    .mpop p{margin:0 0 8px;font-size:12px;color:#c8cdd1;line-height:1.4}
+    .mpop button{background:#a4e7cd;color:#132d26;border:0;border-radius:8px;padding:6px 10px;font:inherit;font-weight:600;cursor:pointer}
+    .leaflet-popup-content-wrapper{background:#202326;color:#f5f6f7;border-radius:11px;box-shadow:0 8px 28px rgba(0,0,0,.5)}
+    .leaflet-popup-content{margin:10px 12px}
+    .leaflet-popup-tip{background:#202326}
+    .leaflet-container a.leaflet-popup-close-button{color:#a9afb4}
+    .leaflet-control-attribution{background:rgba(23,25,27,.78)!important;color:#a9afb4!important}
+    .leaflet-control-attribution a{color:#cfe9e0!important}
+    .leaflet-bar a{background:#202326;color:#e3e6e8;border-color:#303539}
+    .leaflet-bar a:hover{background:#2b3033}
+    `
+    const MAP_BOOT = `
+    (function(){
+      var DATA = window.__FESTRAL_MAP__ || { markers: [], labels: {} };
+      var map = L.map('map', { zoomControl: true, attributionControl: true });
+      map.attributionControl.setPrefix(false);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      var layer = L.featureGroup().addTo(map);
+      var byFolder = {};
+      function popupFor(m) {
+        var el = document.createElement('div');
+        el.className = 'mpop';
+        var b = document.createElement('b'); b.textContent = m.title; el.appendChild(b);
+        if (m.address && m.address !== m.title) {
+          var a = document.createElement('small'); a.textContent = m.address; el.appendChild(a);
+        }
+        var p = document.createElement('p');
+        p.textContent = (m.photos || 0) + ' ' + DATA.labels.photos + ' · '
+          + (m.source === 'card' ? DATA.labels.sourceCard : DATA.labels.sourceExif);
+        el.appendChild(p);
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = DATA.labels.open;
+        btn.onclick = function () {
+          window.parent.postMessage({ __festralMap: true, action: 'open', folder: m.folder }, '*');
+        };
+        el.appendChild(btn);
+        return el;
+      }
+      (DATA.markers || []).forEach(function (m) {
+        var marker = L.circleMarker([m.lat, m.lon], {
+          radius: 9, color: '#0d1012', weight: 2, fillColor: '#a4e7cd', fillOpacity: 1
+        }).bindPopup(popupFor(m), { maxWidth: 270 });
+        marker.addTo(layer);
+        byFolder[m.folder] = marker;
+      });
+      function fit() {
+        var list = DATA.markers || [];
+        if (!list.length) { map.setView([55.787, 49.144], 13); return; }
+        var bounds = L.latLngBounds(list.map(function (m) { return [m.lat, m.lon]; }));
+        map.fitBounds(bounds, { padding: [34, 34], maxZoom: 18 });
+      }
+      fit();
+      window.addEventListener('message', function (event) {
+        var d = event.data || {};
+        if (!d.__festralCmd) return;
+        var marker = byFolder[d.folder];
+        if (d.action === 'focus' && marker) {
+          map.setView(marker.getLatLng(), 18);
+          marker.openPopup();
+        }
+        if (d.action === 'fit') fit();
+      });
+    })();
+    `
+    function yandexMapUrl(markers, focusFolder) {
+      // Виджет Яндекса принимает точки в порядке «долгота,широта» и
+      // разделяет их `~`. Повторные `pt=` он коварно показывает одной
+      // меткой — проверено на живом.
+      const points = markers
+        .map(m => m.lon.toFixed(6) + ',' + m.lat.toFixed(6) + ',pm2rdm')
+        .join('~')
+      if (markers.length === 0) return 'https://yandex.ru/map-widget/v1/?ll=49.144%2C55.787&z=13'
+      const focus = markers.find(m => m.folder === focusFolder)
+      if (focus) {
+        return 'https://yandex.ru/map-widget/v1/?ll=' + focus.lon.toFixed(6) + '%2C' + focus.lat.toFixed(6)
+          + '&z=18&pt=' + points
+      }
+      const lats = markers.map(m => m.lat)
+      const lons = markers.map(m => m.lon)
+      const lat = (Math.min(...lats) + Math.max(...lats)) / 2
+      const lon = (Math.min(...lons) + Math.max(...lons)) / 2
+      const span = Math.max(
+        Math.max(...lats) - Math.min(...lats),
+        (Math.max(...lons) - Math.min(...lons)) * Math.cos(lat * Math.PI / 180),
+      )
+      const zoom = span < 0.002 ? 18 : span < 0.005 ? 17 : span < 0.012 ? 16
+        : span < 0.025 ? 15 : span < 0.05 ? 14 : 13
+      return 'https://yandex.ru/map-widget/v1/?ll=' + lon.toFixed(6) + '%2C' + lat.toFixed(6)
+        + '&z=' + zoom + '&pt=' + points
+    }
+
+    function MapScreen({ sessionId, t, invoke, onBack, onOpenObject }) {
+      const [state, setState] = React.useState(undefined)
+      const [error, setError] = React.useState(undefined)
+      const [view, setView] = React.useState('osm')
+      const [selected, setSelected] = React.useState(undefined)
+      const [yandexFocus, setYandexFocus] = React.useState(undefined)
+      const [assets, setAssets] = React.useState(undefined)
+      const [assetError, setAssetError] = React.useState(undefined)
+      const frame = React.useRef(null)
+      const alive = React.useRef(true)
+
+      const load = React.useCallback(async () => {
+        try {
+          const value = await invoke('mapObjects', { sessionId })
+          if (!alive.current) return
+          setState(value)
+          setError(undefined)
+        } catch (failure) {
+          if (alive.current) setError(failure.message)
+        }
+      }, [invoke, sessionId])
+
+      React.useEffect(() => {
+        alive.current = true
+        load()
+        return () => { alive.current = false }
+      }, [load])
+
+      // Leaflet — из плагина; если старый бандл не отдал ассет, берём CDN.
+      React.useEffect(() => {
+        let live = true
+        const asset = async (name, fallback) => {
+          try {
+            const response = await fetch('api/festral', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ method: 'hubFace', name }),
+            })
+            const type = response.headers.get('content-type') || ''
+            if (response.ok && !type.includes('json')) {
+              const text = await response.text()
+              if (text.trim() !== '') return text
+            }
+          } catch { /* пробуем запасной путь */ }
+          const remote = await fetch(LEAFLET_CDN + fallback)
+          if (!remote.ok) throw new Error('Leaflet ' + fallback + ': HTTP ' + remote.status)
+          return remote.text()
+        }
+        ;(async () => {
+          try {
+            const [css, js] = await Promise.all([
+              asset('leaflet.css', 'leaflet.css'),
+              asset('leaflet.js', 'leaflet.js'),
+            ])
+            if (live) {
+              setAssets({ css, js })
+              setAssetError(undefined)
+            }
+          } catch (failure) {
+            if (live) setAssetError(failure.message)
+          }
+        })()
+        return () => { live = false }
+      }, [])
+
+      // Если карта открыта поверх объекта или хаба — на бэкенде уже другой
+      // экран; однако onOpenObject должен переключать экран в родителе.
+      const openObject = React.useCallback((folder) => {
+        if (typeof folder === 'string' && folder !== '') onOpenObject(folder)
+      }, [onOpenObject])
+
+      React.useEffect(() => {
+        const onMessage = (event) => {
+          const data = event.data
+          if (data && data.__festralMap === true && data.action === 'open') {
+            openObject(data.folder)
+          }
+        }
+        window.addEventListener('message', onMessage)
+        return () => window.removeEventListener('message', onMessage)
+      }, [openObject])
+
+      const markers = state?.markers ?? []
+      const missing = state?.missing ?? []
+
+      const srcDoc = React.useMemo(() => {
+        if (assets === undefined) return ''
+        const data = {
+          markers,
+          labels: {
+            photos: t('map.photos'),
+            open: t('map.openObject'),
+            sourceCard: t('map.sourceCard'),
+            sourceExif: t('map.sourceExif'),
+          },
+        }
+        const json = JSON.stringify(data).replace(/</g, '\\u003c')
+        return [
+          '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+          '<style>', assets.css, '\n', MAP_CSS, '</style></head><body><div id="map"></div>',
+          '<script>', assets.js, '</script>',
+          '<script>window.__FESTRAL_MAP__=', json, ';', MAP_BOOT, '</script></body></html>',
+        ].join('')
+      }, [assets, markers, t])
+
+      const command = (message) => {
+        frame.current?.contentWindow?.postMessage(message, '*')
+      }
+      const fit = () => {
+        setSelected(undefined)
+        if (view === 'yandex') {
+          setYandexFocus(undefined)
+        } else {
+          command({ __festralCmd: true, action: 'fit' })
+        }
+      }
+      const focus = (folder) => {
+        setSelected(folder)
+        if (view === 'yandex') {
+          setYandexFocus(folder)
+        } else {
+          command({ __festralCmd: true, action: 'focus', folder })
+        }
+      }
+      const yandexSrc = yandexMapUrl(markers, yandexFocus)
+
+      const loading = state === undefined && error === undefined
+      return h('div', { className: 'fs13 map' },
+        h('style', null, styles13 + lookMap),
+        h('div', { className: 'maphead' },
+          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          h('div', { className: 'title cut' }, t('map.title')),
+          h('div', { className: 'meta' },
+            (state === undefined ? t('map.loading') : markers.length + ' ' + t('map.objects')
+              + (missing.length ? ' · ' + t('map.missing') + ': ' + missing.length : ''))
+            + (state?.catalogRoot ? ' · ' + state.catalogRoot : '')),
+          h('div', { className: 'viewh', role: 'group', 'aria-label': t('map.title') },
+            h('button', {
+              type: 'button', 'aria-pressed': view === 'osm',
+              onClick: () => setView('osm'),
+            }, t('map.osmShort')),
+            h('button', {
+              type: 'button', 'aria-pressed': view === 'yandex',
+              onClick: () => setView('yandex'),
+            }, t('map.yandexShort'))),
+          h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load })),
+        error === undefined ? null : h('div', { className: 'mapside merr', role: 'alert', style: { flex: 'none' } },
+          t('panel.error') + ': ' + error),
+        h('div', { className: 'mapbody' },
+          h('div', { className: 'mapframe' },
+            loading
+              ? h('div', { className: 'mnote', style: { position: 'absolute', left: 12, top: 10 } }, t('map.loading'))
+              : assetError !== undefined
+                ? h('div', { className: 'merr', style: { position: 'absolute', left: 12, top: 10 } }, t('map.loadFailed') + ': ' + assetError)
+                : view === 'yandex'
+                  ? h('iframe', {
+                      key: 'yandex',
+                      title: t('map.yandex'),
+                      src: yandexSrc,
+                      allowFullScreen: true,
+                    })
+                  : h('iframe', {
+                      key: 'osm',
+                      ref: frame,
+                      title: t('map.osm'),
+                      srcDoc: srcDoc,
+                      sandbox: 'allow-scripts allow-same-origin allow-popups',
+                    })),
+          h('aside', { className: 'mapside' },
+            h('button', { type: 'button', className: 'fitb', onClick: fit }, t('map.fit')),
+            markers.length === 0 && !loading
+              ? h('div', { className: 'mnote' },
+                  h('div', { style: { fontWeight: 600, marginBottom: 4 } }, t('map.empty')),
+                  t('map.emptyHint'))
+              : null,
+            missing.length > 0 && h(React.Fragment, null,
+              h('h4', null, t('map.missing') + ' · ' + missing.length),
+              missing.map(item => h('div', { className: 'mmiss', key: item.folder }, item.title))),
+            markers.length > 0 && h('h4', null, t('map.side') + ' · ' + markers.length),
+            markers.map(m => h('div', { className: 'mapitem', key: m.folder },
+              h('button', {
+                type: 'button', className: 'mrow',
+                'aria-pressed': selected === m.folder,
+                title: m.title + (m.address ? ' — ' + m.address : ''),
+                onClick: () => focus(m.folder),
+              },
+              h('span', { className: 'dot' }),
+              h('span', { className: 'mtxt' },
+                h('strong', null, m.title),
+                h('small', null,
+                  (m.address && m.address !== m.title ? m.address + ' · ' : '')
+                  + m.photos + ' ' + t('map.photos')))),
+              h(IconButton, {
+                name: 'moveRight', size: 13,
+                label: t('map.openObject') + ': ' + m.title,
+                onClick: () => openObject(m.folder),
+              }))),
+            h('div', { className: 'mnote' },
+              t('map.sourceCard') + ' / ' + t('map.sourceExif') + '.'))))
     }
 
     function StudioFrame({sessionId,item,photo,hub,onOpen,more}) {
@@ -1648,6 +2043,7 @@ window.__ModuleLoader__.load({
       const [state, setState] = React.useState({ phase: 'loading' })
       const [opened, setOpened] = React.useState(undefined)
       const [hub, setHub] = React.useState(false)
+      const [mapOpen, setMapOpen] = React.useState(false)
       const [node, setNode] = React.useState(false)
       const [creating, setCreating] = React.useState(false)
       const [name, setName] = React.useState('')
@@ -1718,6 +2114,7 @@ window.__ModuleLoader__.load({
 
 
         h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load }),
+        h(IconButton, { name: 'map', label: t('map.open'), onClick: () => setMapOpen(true) }),
         h(IconButton, {
           name: 'close',
           label: t('panel.unbind'),
@@ -1782,8 +2179,22 @@ window.__ModuleLoader__.load({
                   h(ErrorBoundary, null, h(HubNode, { t, onBack: () => setNode(false), embedded: true })))
               : null)))
 
+      if (mapOpen) {
+        return withNode(h(MapScreen, {
+          sessionId, t, invoke,
+          onBack: () => { setMapOpen(false); load() },
+          onOpenObject: folder => {
+            setMapOpen(false); setHub(false); setOpened({ folder }); load()
+          },
+        }))
+      }
       if (hub) {
-        return withNode(h(HubScreen, { sessionId, t, invoke, initialPhoto:hub.photo, onBack: () => { setHub(false); load() }, onNode: () => setNode(true) }))
+        return withNode(h(HubScreen, {
+          sessionId, t, invoke, initialPhoto:hub.photo,
+          onBack: () => { setHub(false); load() },
+          onNode: () => setNode(true),
+          onMap: () => setMapOpen(true),
+        }))
       }
       if (opened !== undefined) {
         return withNode(h(ObjectScreen, {
@@ -1925,4 +2336,3 @@ window.__ModuleLoader__.load({
     }
   },
 })
-

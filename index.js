@@ -11,7 +11,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, writeFile, mkdir, readdir, stat, copyFile, rm, appendFile, rename } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, stat, copyFile, rm, appendFile, rename, open } from 'node:fs/promises'
 import { dirname, join, resolve, sep, basename, extname } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +29,11 @@ const ASSETS = new Map([
   ['kashlak-poster.webp', { file: 'kashlak-poster.webp', type: 'image/webp' }],
   ['kashlak-2.jpg', { file: 'kashlak-2.jpg', type: 'image/jpeg' }],
   ['kashlak-3.jpg', { file: 'kashlak-3.jpg', type: 'image/jpeg' }],
+  // Leaflet лежит рядом с плагином: карта не зависит от внешней сети для
+  // собственного кода, только тайлы карт идут с OSM или Яндекса.
+  ['leaflet.js', { file: 'leaflet/leaflet.js', type: 'text/javascript; charset=utf-8' }],
+  ['leaflet.css', { file: 'leaflet/leaflet.css', type: 'text/css; charset=utf-8' }],
+  ['leaflet-LICENSE', { file: 'leaflet/LICENSE', type: 'text/plain; charset=utf-8' }],
 ])
 /**
  * Тема узла Кашлак из SaitikLang.
@@ -60,6 +65,237 @@ function themeFromSaitikLang(source) {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Достать GPS-координаты из JPEG.
+ *
+ * Читаем APP1 Exif → TIFF → IFD0 → GPS IFD теми же шагами, что описаны в
+ * навыке `festral-geophoto`. Своих библиотек не нужно: EXIF у телефонов
+ * простой, а `sharp` сюда тащить ради одних координат незачем.
+ * @param bytes - содержимое файла.
+ * @returns `{ lat, lon }` или `undefined`, если метки нет.
+ */
+function gpsFromJpeg(bytes) {
+  if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return undefined
+  let offset = 2
+  while (offset + 4 < bytes.length) {
+    if (bytes[offset] !== 0xFF) { offset++; continue }
+    const marker = bytes[offset + 1]
+    if (marker === 0xDA) break
+    const length = bytes.readUInt16BE(offset + 2)
+    if (marker === 0xE1 && bytes.subarray(offset + 4, offset + 10).toString('latin1') === 'Exif\0\0') {
+      const tiff = bytes.subarray(offset + 10, offset + 2 + length)
+      if (tiff.length < 8) break
+      const little = tiff.toString('latin1', 0, 2) === 'II'
+      const u16 = (at) => (little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at))
+      const u32 = (at) => (little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at))
+      if (u16(2) !== 42) break
+      const ifd0 = u32(4)
+      if (ifd0 + 2 > tiff.length) break
+      let gps = 0
+      const count = u16(ifd0)
+      for (let i = 0; i < count; i++) {
+        const entry = ifd0 + 2 + i * 12
+        if (entry + 12 > tiff.length) break
+        if (u16(entry) === 0x8825) { gps = u32(entry + 8); break }
+      }
+      if (gps === 0 || gps + 2 > tiff.length) break
+      const values = {}
+      const total = u16(gps)
+      for (let i = 0; i < total; i++) {
+        const entry = gps + 2 + i * 12
+        if (entry + 12 > tiff.length) break
+        const tag = u16(entry)
+        if (tag === 1 || tag === 2 || tag === 3 || tag === 4) {
+          if (tag === 2 || tag === 4) {
+            const rationals = u32(entry + 4)
+            const pointer = u32(entry + 8)
+            if (rationals < 1 || pointer + rationals * 8 > tiff.length) continue
+            const parts = []
+            for (let j = 0; j < rationals; j++) {
+              const numerator = u32(pointer + j * 8)
+              const denominator = u32(pointer + j * 8 + 4)
+              parts.push(denominator === 0 ? 0 : numerator / denominator)
+            }
+            values[tag] = parts
+          } else {
+            values[tag] = String.fromCharCode(tiff.readUInt8(entry + 8))
+          }
+        }
+      }
+      const degrees = (parts) => parts[0] + (parts[1] ?? 0) / 60 + (parts[2] ?? 0) / 3600
+      if (Array.isArray(values[2]) && Array.isArray(values[4])) {
+        let lat = degrees(values[2])
+        let lon = degrees(values[4])
+        if (values[1] === 'S') lat = -lat
+        if (values[3] === 'W') lon = -lon
+        if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+          return { lat, lon }
+        }
+      }
+    }
+    if (length < 2) break
+    offset += 2 + length
+  }
+  return undefined
+}
+
+/**
+ * Координаты из поля карточки «координаты» («широта, долгота»).
+ * @param raw - значение поля карточки.
+ * @returns `{ lat, lon }` или `undefined`.
+ */
+function parseCoords(raw) {
+  if (raw === null || raw === undefined) return undefined
+  const parts = String(raw).split(/[,;\s]+/u).map(Number).filter(Number.isFinite)
+  if (parts.length < 2) return undefined
+  const [lat, lon] = parts
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return undefined
+  return { lat, lon }
+}
+
+/** Координаты в строку карточки. */
+function formatCoords(lat, lon) {
+  return `${Number(lat).toFixed(6)}, ${Number(lon).toFixed(6)}`
+}
+
+/**
+ * Прочитать GPS из файла, не таща в память весь многомегабайтный кадр.
+ *
+ * EXIF лежит в первых килобайтах JPEG; читаем только начало файла. Если
+ * файл больше лимита, a EXIF за его пределами — метки не будет; для
+ * телефонных кадров такого не случалось.
+ * @param file - путь к файлу.
+ * @returns `{ lat, lon }` или `undefined`.
+ */
+async function gpsFromFile(file) {
+  const handle = await open(file, 'r')
+  try {
+    const buffer = Buffer.alloc(512 * 1024)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    return gpsFromJpeg(buffer.subarray(0, bytesRead))
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Расстояние по гаверсинусу между двумя точками, метры. */
+function distanceMeters(a, b) {
+  const R = 6371000
+  const toRad = (value) => (value * Math.PI) / 180
+  const dLat = toRad(a.lat - b.lat)
+  const dLon = toRad(a.lon - b.lon)
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(x))
+}
+
+/** Расстояние от точки до многоугольника (внутри — 0), метры. */
+function distanceToOutline(point, geometry) {
+  const toRad = (value) => (value * Math.PI) / 180
+  const lat0 = toRad(point.lat)
+  let inside = false
+  for (let i = 0, j = geometry.length - 1; i < geometry.length; j = i++) {
+    const xi = geometry[i].lon, yi = geometry[i].lat
+    const xj = geometry[j].lon, yj = geometry[j].lat
+    if (((yi > point.lat) !== (yj > point.lat))
+      && (point.lon < ((xj - xi) * (point.lat - yi)) / (yj - yi) + xi)) inside = !inside
+  }
+  if (inside) return 0
+  let best = Infinity
+  for (let i = 0; i < geometry.length - 1; i++) {
+    const a = geometry[i], b = geometry[i + 1]
+    const ax = (a.lon - point.lon) * Math.cos(lat0) * 111320
+    const ay = (a.lat - point.lat) * 110540
+    const bx = (b.lon - point.lon) * Math.cos(lat0) * 111320
+    const by = (b.lat - point.lat) * 110540
+    const dx = bx - ax, dy = by - ay
+    const len2 = dx * dx + dy * dy
+    let t = len2 === 0 ? 0 : -(ax * dx + ay * dy) / len2
+    t = Math.max(0, Math.min(1, t))
+    const x = ax + t * dx, y = ay + t * dy
+    best = Math.min(best, Math.sqrt(x * x + y * y))
+  }
+  return best
+}
+
+/** Центр многоугольника здания. */
+function polygonCenter(geometry) {
+  let area = 0, cx = 0, cy = 0
+  for (let i = 0; i < geometry.length - 1; i++) {
+    const [x1, y1] = [geometry[i].lon, geometry[i].lat]
+    const [x2, y2] = [geometry[i + 1].lon, geometry[i + 1].lat]
+    const f = x1 * y2 - x2 * y1
+    area += f
+    cx += (x1 + x2) * f
+    cy += (y1 + y2) * f
+  }
+  if (Math.abs(area) < 1e-12) {
+    return {
+      lat: geometry.reduce((sum, point) => sum + point.lat, 0) / geometry.length,
+      lon: geometry.reduce((sum, point) => sum + point.lon, 0) / geometry.length,
+    }
+  }
+  area /= 2
+  return { lat: cy / (6 * area), lon: cx / (6 * area) }
+}
+
+/** Короткое название дома для папки: «Лесгафта 19». */
+function houseTitle(street, house) {
+  const clean = String(street ?? '')
+    .replace(/^улица\s+/iu, '')
+    .replace(/\s+улица$/iu, '')
+    .replace(/^переулок\s+/iu, '')
+    .trim()
+  return `${clean} ${house}`.replace(/[\\/:*?"<>|]/gu, '-').trim()
+}
+
+/** Полный адрес дома для карточки. */
+function houseAddress(street, house) {
+  return ['Казань', String(street ?? '').trim(), String(house ?? '').trim()].filter(Boolean).join(', ')
+}
+
+/** Запрос к Overpass с повторами: публичный сервер иногда занят. */
+async function overpass(query) {
+  // Публичные зеркала Overpass то и дело заняты (502 за секунду). Держим
+  // жёсткий таймаут на попытку, иначе раскладка хаба висит у человека
+  // вместо честной ошибки «OSM не ответил».
+  const mirrors = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+  ]
+  let lastError
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    for (const mirror of mirrors) {
+      try {
+        const response = await fetch(mirror, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            'user-agent': 'festral/1.0 (home sorting)',
+          },
+          body: 'data=' + encodeURIComponent(query),
+          signal: AbortSignal.timeout(20000),
+        })
+        if (!response.ok) {
+          lastError = new Error(`HTTP ${response.status}`)
+          continue
+        }
+        const text = await response.text()
+        // Занятое зеркало отвечает HTML-ошибкой с кодом 200 — это не данные.
+        if (!text.trimStart().startsWith('{')) {
+          lastError = new Error('Overpass ответил не JSON')
+          continue
+        }
+        return JSON.parse(text)
+      } catch (error) {
+        lastError = error
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500 * attempt))
+  }
+  throw new FestralError('festral/overpass-failed', `OSM не ответил: ${lastError?.message ?? lastError}`)
 }
 
 /**
@@ -719,6 +955,7 @@ export class FestralService {
         path: dir,
         title: text(card.data['название'], entry.name),
         address: text(card.data['адрес'], ''),
+        coordinates: text(card.data['координаты'], ''),
         status: text(card.data['статус'], 'черновик'),
         // Первый кадр объекта — для миниатюры в списке.
         cover: (photos.find(p=>p.chosenExplicit)??photos.find(p=>p.variants.length)??photos[0])?.name ?? null,
@@ -770,12 +1007,22 @@ export class FestralService {
     for (const name of names) {
       hubThumb(join(dir,SRC_DIR,name)).catch(() => {}) // Ошибка одного кадра не блокирует каталог.
     }
-    return names.map(name => ({
-      id: idOf(name) ?? '',
-      name,
-      title: titleOf(name),
-      path: join(dir, SRC_DIR, name),
-    }))
+    const photos = []
+    for (const name of names) {
+      const path = join(dir, SRC_DIR, name)
+      const photo = { id: idOf(name) ?? '', name, title: titleOf(name), path }
+      // GPS — точка съёмки, а не крыша дома: в хабе она нужна только как
+      // подсказка, куда смотрел человек, и как исходные данные для сортировки.
+      try {
+        const point = await gpsFromFile(path)
+        if (point !== undefined) {
+          photo.lat = Number(point.lat.toFixed(6))
+          photo.lon = Number(point.lon.toFixed(6))
+        }
+      } catch { /* кадр без EXIF или битый — не мешает остальным */ }
+      photos.push(photo)
+    }
+    return photos
   }
 
   /**
@@ -1023,6 +1270,256 @@ export class FestralService {
     return { folder: targetFolder, moved, skipped }
   }
 
+  /**
+   * Карта объектов: координаты каждого дома.
+   *
+   * Координаты берутся из карточки (`координаты`), а если там пусто — из
+   * EXIF первого исходника. Это не геокодер: точка — место съёмки, а не
+   * крыша дома, поэтому панель показывает её как ориентир.
+   * @param sessionId - сессия.
+   * @returns маркеры объектов.
+   */
+  async mapObjects(sessionId) {
+    const listing = await this.listObjects(sessionId)
+    const markers = []
+    const missing = []
+    for (const item of listing.objects) {
+      const dir = inside(listing.root, item.path)
+      const card = await this.readObjectAt(dir)
+      let point = parseCoords(card?.data['координаты'])
+      let source = point === undefined ? null : 'card'
+      if (point === undefined) {
+        const names = (await this.namesIn(join(dir, SRC_DIR))).filter(isImage).sort()
+        for (const name of names) {
+          try {
+            point = await gpsFromFile(join(dir, SRC_DIR, name))
+          } catch { /* битый кадр не мешает остальным */ }
+          if (point !== undefined) { source = 'exif'; break }
+        }
+      }
+      if (point === undefined) {
+        missing.push({ folder: item.folder, title: item.title })
+        continue
+      }
+      markers.push({
+        folder: item.folder,
+        title: item.title,
+        address: item.address,
+        photos: item.photos,
+        lat: Number(point.lat.toFixed(6)),
+        lon: Number(point.lon.toFixed(6)),
+        source,
+      })
+    }
+    return { bound: listing.bound, catalogRoot: listing.catalogRoot ?? null, markers, missing }
+  }
+
+  /**
+   * Запомнить координаты объекта в карточке.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param lat - широта.
+   * @param lon - долгота.
+   */
+  async setObjectCoordinates(sessionId, folder, lat, lon) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const latitude = Number(lat)
+    const longitude = Number(lon)
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      throw new FestralError('festral/bad-coordinates', 'Координаты должны быть в диапазоне широты ±90 и долготы ±180')
+    }
+    card.data['координаты'] = formatCoords(latitude, longitude)
+    await this.writeCard(dir, card.data, card.body)
+    return { folder, coordinates: card.data['координаты'], lat: latitude, lon: longitude }
+  }
+
+  /**
+   * Запомнить адрес объекта в карточке.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param address - адрес.
+   */
+  async setObjectAddress(sessionId, folder, address) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    card.data['адрес'] = String(address ?? '').trim()
+    await this.writeCard(dir, card.data, card.body)
+    return { folder, address: card.data['адрес'] }
+  }
+
+  /**
+   * План раскладки хаба по домам.
+   *
+   * Кадр с GPS относится к ближайшему историческому дому (деревянному,
+   * малоэтажному или помеченному historic в OSM), в пределах 60 метров.
+   * Если такого рядом нет — к ближайшему зданию с номером. Это именно
+   * эвристика: она даёт кандидата, а не доказательство. Результат без
+   * `apply` только показывает план и ничего не двигает.
+   * @param sessionId - сессия.
+   * @param options - `apply`: перенести кадры и создать объекты.
+   */
+  async sortHub(sessionId, options = {}) {
+    const apply = options.apply === true
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const hubDir = join(catalogRoot, HUB_DIR)
+    const photos = await this.hubPhotosOf(hubDir)
+    if (photos.length === 0) {
+      return { bound: true, plan: [], unmatched: [], applied: false, moved: 0, created: [] }
+    }
+    const located = []
+    const unmatched = []
+    for (const photo of photos) {
+      let point
+      try {
+        point = await gpsFromFile(photo.path)
+      } catch { /* нет EXIF — кадр остаётся человеку */ }
+      if (point === undefined) unmatched.push({ photo: photo.name, reason: 'нет GPS в EXIF' })
+      else located.push({ photo, point })
+    }
+    if (located.length === 0) {
+      return { bound: true, plan: [], unmatched, applied: false, moved: 0, created: [] }
+    }
+
+    const lats = located.map(item => item.point.lat)
+    const lons = located.map(item => item.point.lon)
+    const bounds = {
+      south: Math.min(...lats) - 0.002,
+      north: Math.max(...lats) + 0.002,
+      west: Math.min(...lons) - 0.002,
+      east: Math.max(...lons) + 0.002,
+    }
+    const query = `[out:json][timeout:60];way["building"]["addr:housenumber"](${bounds.south},${bounds.west},${bounds.north},${bounds.east});out geom tags;`
+    const payload = await overpass(query)
+    const buildings = []
+    for (const way of payload.elements ?? []) {
+      const tags = way.tags ?? {}
+      if (!Array.isArray(way.geometry) || way.geometry.length < 3) continue
+      if (!tags['addr:housenumber'] || !tags['addr:street']) continue
+      const levels = Number(tags['building:levels'])
+      const old = tags['building:material'] === 'wood'
+        || tags.historic !== undefined
+        || tags.building === 'house'
+        || (Number.isFinite(levels) && levels > 0 && levels <= 3)
+      buildings.push({
+        way, tags,
+        title: houseTitle(tags['addr:street'], tags['addr:housenumber']),
+        address: houseAddress(tags['addr:street'], tags['addr:housenumber']),
+        center: polygonCenter(way.geometry),
+        old,
+        levels: Number.isFinite(levels) ? levels : null,
+        name: tags.name ?? null,
+      })
+    }
+    const groups = new Map()
+    for (const { photo, point } of located) {
+      const near = buildings
+        .map(building => ({ building, distance: distanceToOutline(point, building.way.geometry) }))
+        .filter(candidate => candidate.distance <= 60)
+        .sort((left, right) => left.distance - right.distance)
+      if (near.length === 0) {
+        unmatched.push({ photo: photo.name, reason: 'рядом нет домов с адресом в OSM' })
+        continue
+      }
+      const historical = near.find(candidate => candidate.building.old)
+      const chosen = historical ?? near[0]
+      const key = chosen.building.title
+      let group = groups.get(key)
+      if (group === undefined) {
+        group = {
+          title: chosen.building.title,
+          address: chosen.building.address,
+          name: chosen.building.name,
+          lat: chosen.building.center.lat,
+          lon: chosen.building.center.lon,
+          photos: [],
+          confidence: 'gps',
+        }
+        groups.set(key, group)
+      }
+      group.photos.push({
+        photo: photo.name,
+        distance: Math.round(chosen.distance),
+        old: chosen.building.old,
+        levels: chosen.building.levels,
+      })
+    }
+
+    const plan = [...groups.values()]
+      .map(group => ({
+        ...group,
+        lat: Number(group.lat.toFixed(6)),
+        lon: Number(group.lon.toFixed(6)),
+        photos: group.photos.sort((a, b) => a.photo.localeCompare(b.photo)),
+      }))
+      .sort((a, b) => a.title.localeCompare(b.title, 'ru', { numeric: true }))
+    if (!apply) {
+      return {
+        bound: true,
+        plan,
+        unmatched,
+        applied: false,
+        moved: 0,
+        created: [],
+        note: 'План без переноса: дома выбраны по ближайшему историческому зданию OSM. Проверьте адреса перед apply.',
+      }
+    }
+
+    let moved = 0
+    const created = []
+    const skipped = []
+    const listing = await this.listObjects(sessionId)
+    for (const group of plan) {
+      // Имя папки у людей бывает и «Волкова-42», и «Волкова 42»: сводим
+      // пробелы, дефисы и регистр, иначе раскладка создаст дубль дома.
+      const norm = value => String(value ?? '').toLowerCase()
+        .replace(/[‐‑‒–—-]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+      const wanted = norm(group.title)
+      let target = listing.objects.find(item => norm(item.title) === wanted || norm(item.folder) === wanted)
+      let folder
+      if (target === undefined) {
+        const made = await this.createObject(sessionId, group.title, group.address)
+        folder = made.folder
+        created.push(folder)
+        const dir = inside(root, join(catalogRoot, folder))
+        const card = await this.readObjectAt(dir)
+        if (card !== undefined) {
+          card.data['координаты'] = formatCoords(group.lat, group.lon)
+          if (group.name) card.data['подпись_дома'] = group.name
+          await this.writeCard(dir, card.data, card.body)
+        }
+      } else {
+        folder = target.folder
+        const dir = inside(root, join(catalogRoot, folder))
+        const card = await this.readObjectAt(dir)
+        if (card !== undefined && parseCoords(card.data['координаты']) === undefined) {
+          card.data['координаты'] = formatCoords(group.lat, group.lon)
+          await this.writeCard(dir, card.data, card.body)
+        }
+      }
+      const result = await this.moveHubPhotos(sessionId, group.photos.map(item => item.photo), folder)
+      moved += result.moved.length
+      for (const item of result.skipped) skipped.push(item)
+    }
+    return { bound: true, plan, unmatched, applied: true, moved, created, skipped }
+  }
+
   /** Прочитать карточку по папке объекта; `undefined`, если её нет. */
   async readObjectAt(dir) {
     try {
@@ -1068,6 +1565,7 @@ export class FestralService {
       path: dir,
       title: text(card.data['название'], folder),
       address: text(card.data['адрес'], ''),
+      coordinates: text(card.data['координаты'], ''),
       status: text(card.data['статус'], 'черновик'),
       created: typeof card.data['создан'] === 'string' ? card.data['создан'] : null,
       tally: card.data['счёт'] ?? { генераций: 0, стоимость: 0, валюта: 'RUB' },
@@ -2420,7 +2918,8 @@ function registerChannel(ctx, service) {
           })
         }
       }
-      // Лицо хаба: видео Кашлак или постер. Тоже сырыми байтами.
+      // Лицо хаба и локальные ассеты (Leaflet): видео Кашлак, постер, карта.
+      // Тоже сырыми байтами по белому списку ASSETS.
       if (payload?.method === 'hubFace') {
         try {
           const { bytes, type } = await service.hubFaceBytes(payload.name)
@@ -2492,6 +2991,14 @@ async function dispatch(service, request, signal) {
       return service.moveHubPhotos(
         request.sessionId, request.photos, request.folder, request.name, request.address,
       )
+    case 'sortHub':
+      return service.sortHub(request.sessionId, { apply: request.apply === true })
+    case 'mapObjects':
+      return service.mapObjects(request.sessionId)
+    case 'setCoordinates':
+      return service.setObjectCoordinates(request.sessionId, request.folder, request.lat, request.lon)
+    case 'setAddress':
+      return service.setObjectAddress(request.sessionId, request.folder, request.address)
     case 'object':
       return service.objectDetail(request.sessionId, request.folder)
     case 'create':
@@ -2597,6 +3104,7 @@ const OUTPUT_OBJECT = {
     path: { type: 'string' },
     title: { type: 'string' },
     address: { type: 'string' },
+    coordinates: { type: 'string' },
     status: { type: 'string' },
     photos: { type: 'number' },
     cleaned: { type: 'number' },
@@ -2620,7 +3128,7 @@ const OUTPUT_PHOTO = {
 }
 
 /**
- * Зарегистрировать семь инструментов агента поверх той же службы.
+ * Зарегистрировать инструменты агента поверх той же службы.
  *
  * Сессию инструмент не спрашивает: `exec.agent.id` — это и есть сессия, на
  * чьей рабочей папке работает агент. Так модели не приходится угадывать
@@ -2966,6 +3474,191 @@ function registerTools(ctx, service) {
       },
       async execute(_args, exec) {
         return service.status(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'hub_photos',
+      description: 'Кадры хаба: имя, короткий id и GPS из EXIF, если он есть. Точка — место съёмки, а не крыша дома.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            folder: { type: 'string' },
+            path: { type: 'string' },
+            photos: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  title: { type: 'string' },
+                  lat: { type: 'number' },
+                  lon: { type: 'number' },
+                },
+                required: ['name'],
+                additionalProperties: true,
+              },
+            },
+            objects: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['folder', 'path', 'photos', 'objects'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Кадров в хабе: ${value.photos.length}\n` + value.photos
+            .map(photo => `- ${photo.name}` + (photo.lat === undefined
+              ? ' · без GPS'
+              : ` · ${photo.lat.toFixed(5)}, ${photo.lon.toFixed(5)}`))
+            .join('\n')),
+      },
+      async execute(_args, exec) {
+        return service.hubState(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'sort_hub',
+      description: 'План раскладки хаба по домам: кадр с GPS относится к ближайшему историческому (деревянному/малоэтажному) дому из OSM в пределах 60 м. ЭТО ЭВРИСТИКА, а не доказательство: план нужно проверить глазами. Без apply ничего не двигает; с apply создаёт объекты и переносит кадры.',
+      parameters: {
+        apply: { type: 'boolean', description: 'Выполнить перенос по плану; по умолчанию только план' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            bound: { type: 'boolean' },
+            plan: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            unmatched: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            applied: { type: 'boolean' },
+            moved: { type: 'number' },
+            created: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['bound', 'plan', 'unmatched', 'applied', 'moved', 'created'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          (value.applied ? `Перенесено: ${value.moved}` : 'План без переноса')
+          + ` · домов: ${value.plan.length} · без дома: ${value.unmatched.length}`
+          + (value.applied && value.created?.length ? ` · создано: ${value.created.join(', ')}` : '')
+          + '\n' + value.plan.map(group =>
+            `- ${group.title} · ${group.photos.length} фото · ${group.lat}, ${group.lon}`).join('\n')
+          + (value.unmatched.length === 0 ? '' : '\nНе сопоставлены: ' + value.unmatched
+            .map(item => `${item.photo} (${item.reason})`).join(', '))),
+      },
+      async execute(args, exec) {
+        return service.sortHub(exec.agent.id, { apply: args.apply === true })
+      },
+    })
+
+    add({
+      name: 'move_hub_photos',
+      description: 'Перенести выбранные кадры из хаба в существующий объект или в новый объект (name + address). Файлы переносятся, а не копируются. Это единственное изменение, которое допускает хаб.',
+      parameters: {
+        photos: { type: 'array', items: { type: 'string' }, required: true, description: 'Имена кадров в хабе' },
+        folder: { type: 'string', description: 'Папка существующего объекта' },
+        name: { type: 'string', description: 'Название нового объекта, если папка не задана' },
+        address: { type: 'string', description: 'Адрес нового объекта' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            folder: { type: 'string' },
+            moved: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            skipped: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['folder', 'moved', 'skipped'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Перенесено: ${value.moved.length} → ${value.folder}`
+          + (value.skipped.length === 0
+            ? ''
+            : `\nПропущено: ${value.skipped.length} (${value.skipped.map(item => item.reason).join(', ')})`)),
+      },
+      async execute(args, exec) {
+        return service.moveHubPhotos(exec.agent.id, args.photos, args.folder, args.name, args.address)
+      },
+    })
+
+    add({
+      name: 'map_objects',
+      description: 'Координаты объектов для карты: из поля «координаты» карточки, иначе из EXIF первого исходника. Точка EXIF — место съёмки, а не крыша дома.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            bound: { type: 'boolean' },
+            markers: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            missing: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['bound', 'markers', 'missing'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `На карте объектов: ${value.markers.length}` + (value.missing.length === 0
+            ? ''
+            : ` · без координат: ${value.missing.map(item => item.title).join(', ')}`)
+          + '\n' + value.markers.map(item =>
+            `- ${item.title} · ${item.lat}, ${item.lon} · ${item.source}`).join('\n')),
+      },
+      async execute(_args, exec) {
+        return service.mapObjects(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'set_object_coords',
+      description: 'Запомнить координаты объекта в карточке объект.md. Оригиналы и заметки не трогаются.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        lat: { type: 'number', required: true, description: 'Широта' },
+        lon: { type: 'number', required: true, description: 'Долгота' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            folder: { type: 'string' },
+            coordinates: { type: 'string' },
+            lat: { type: 'number' },
+            lon: { type: 'number' },
+          },
+          required: ['folder', 'coordinates', 'lat', 'lon'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(`Координаты ${value.folder}: ${value.coordinates}`),
+      },
+      async execute(args, exec) {
+        return service.setObjectCoordinates(exec.agent.id, args.folder, args.lat, args.lon)
+      },
+    })
+
+    add({
+      name: 'set_object_address',
+      description: 'Запомнить адрес объекта в карточке объект.md. Название папки не меняется.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        address: { type: 'string', required: true, description: 'Адрес' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            folder: { type: 'string' },
+            address: { type: 'string' },
+          },
+          required: ['folder', 'address'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(`Адрес ${value.folder}: ${value.address || '—'}`),
+      },
+      async execute(args, exec) {
+        return service.setObjectAddress(exec.agent.id, args.folder, args.address)
       },
     })
 }
