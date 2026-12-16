@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-37'
+    const BUILD = 'ui-38'
 
     /**
      * Ловушка ошибок.
@@ -176,6 +176,23 @@ window.__ModuleLoader__.load({
         'map.missing': 'Без координат',
         'map.loadFailed': 'Карта не загрузилась',
         'map.listEmpty': 'Объектов с координатами нет',
+        'text.title': 'Текст на кадрах',
+        'text.titleShort': 'Тексты кадров',
+        'text.recognize': 'Распознать текст',
+        'text.recognizeAll': 'Распознать все кадры',
+        'text.recognizeSelected': 'Распознать отмеченные',
+        'text.recognizing': 'Распознаю…',
+        'text.force': 'Распознать заново',
+        'text.empty': 'Текста не видно',
+        'text.loading': 'Распознаю текст…',
+        'text.search': 'Поиск по текстам',
+        'text.searchHint': 'Номер дома, улица, имя на доске, вывеска',
+        'text.searchEmpty': 'Ничего не нашлось',
+        'text.found': 'Найдено',
+        'text.noTexts': 'Тексты ещё не распознаны',
+        'text.inHub': 'в хабе',
+        'text.source': 'модель',
+        'text.objectFrame': 'кадр',
       },
       en: {
         'type.label': 'Festral',
@@ -282,6 +299,23 @@ window.__ModuleLoader__.load({
         'map.missing': 'No coordinates',
         'map.loadFailed': 'The map failed to load',
         'map.listEmpty': 'No objects with coordinates',
+        'text.title': 'Text on frames',
+        'text.titleShort': 'Frame texts',
+        'text.recognize': 'Recognize text',
+        'text.recognizeAll': 'Recognize all frames',
+        'text.recognizeSelected': 'Recognize selected',
+        'text.recognizing': 'Recognizing…',
+        'text.force': 'Recognize again',
+        'text.empty': 'No text visible',
+        'text.loading': 'Recognizing text…',
+        'text.search': 'Search texts',
+        'text.searchHint': 'House number, street, name on a plaque, sign',
+        'text.searchEmpty': 'Nothing found',
+        'text.found': 'Found',
+        'text.noTexts': 'Texts are not recognized yet',
+        'text.inHub': 'in hub',
+        'text.source': 'model',
+        'text.objectFrame': 'frame',
       },
     }
 
@@ -325,6 +359,8 @@ window.__ModuleLoader__.load({
       sparkle: 'M12 3v6M12 15v6M3 12h6M15 12h6',
       image: 'M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6',
       map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14',
+      search: 'M11 4a7 7 0 110 14 7 7 0 010-14zM16.5 16.5L21 21',
+      text: 'M5 5h14M5 9h14M5 13h10M5 17h7',
     }
 
     /**
@@ -747,6 +783,8 @@ window.__ModuleLoader__.load({
       const [name, setName] = React.useState('')
       const [address, setAddress] = React.useState('')
       const [report, setReport] = React.useState(undefined)
+      const [ocrBusy, setOcrBusy] = React.useState(false)
+      const [ocrError, setOcrError] = React.useState(undefined)
       const alive = React.useRef(true)
 
       const load = React.useCallback(async () => {
@@ -826,13 +864,30 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** Распознать текст на выбранных кадрах хаба или на всех. */
+      const recognizeHub = async (force = false) => {
+        if (ocrBusy) return
+        const photos = count > 0 ? selected.map(photo => photo.name) : state.photos.map(photo => photo.name)
+        if (photos.length === 0) return
+        setOcrBusy(true); setOcrError(undefined)
+        try {
+          const result = await invoke('recognizeHub', { sessionId, photos, force })
+          await load()
+          if (result.failed?.length) setOcrError(result.failed.map(item => item.name + ' — ' + item.message).join('; '))
+        } catch (failure) {
+          setOcrError(failure.message)
+        } finally {
+          setOcrBusy(false)
+        }
+      }
+
       if (state === undefined) {
         return h('div', { style: { padding: 24, fontSize: 13, color: T.quiet } },
           error === undefined ? t('panel.loading') : `${t('panel.error')}: ${error}`)
       }
 
       return h('div', { className: 'fs13 hub' },
-        h('style', null, styles13 + lookHub + lookFace),
+        h('style', null, styles13 + lookHub + lookFace + lookText),
         h('div', { className: 'hubhead' },
           h(IconButton, { disabled:busy, name: 'back', label: t('panel.back'), onClick: onBack }),
           h('div', { className: 'title cut' }, t('hub.title')),
@@ -840,6 +895,7 @@ window.__ModuleLoader__.load({
             t('hub.count') + ' · ' + state.photos.length),
           h(IconButton, { disabled:busy, name: 'refresh', label: t('panel.refresh'), onClick: load }),
           onMap === undefined ? null : h(IconButton, { name: 'map', label: t('map.open'), onClick: onMap }),
+          h(IconButton, { disabled:ocrBusy, name: 'text', label: t('text.recognizeAll'), onClick: () => recognizeHub(false) }),
           h(IconButton, {
             name: 'folder', label: t('panel.openFolder'),
             onClick: async () => { try { await invoke('openFolder', { sessionId, folder: state.folder }) } catch (failure) { setError(failure.message) } },
@@ -875,6 +931,18 @@ window.__ModuleLoader__.load({
                 h(Icon,{name:'selectAll',size:17}),t('hub.all')),
               count>0 && h('button',{className:'plain32',title:t('hub.clear'),'aria-label':t('hub.clear'),disabled:busy,onClick:clear},
                 h(Icon,{name:'close',size:17}))),
+            current && h('div',{className:'savedtext','aria-label':t('text.title')},
+              ocrError!==undefined
+                ? h('div',{role:'alert',className:'tempty'},ocrError)
+                : current.text
+                  ? h(React.Fragment,null,
+                      h('div',{className:'shead'},
+                        h('span',{className:'grow'},t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():'')),
+                        h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognizeHub(true)})),
+                      h('div',{className:'tsaved'},current.text))
+                  : ocrBusy
+                    ? h('div',{className:'tempty'},t('text.loading'))
+                    : h('button',{type:'button',className:'fitb',disabled:busy,onClick:()=>recognizeHub(false)},t('text.recognize'))),
             count>0 && h(React.Fragment,null,
               h('div',{className:'hub-transfer summary32','aria-live':'polite',title:ids},
                 h('span',null,t('hub.selectedCount')+' · '+count+(all||count===1&&checked.has(current?.name)?'': '  —  '+ids))),
@@ -1252,6 +1320,109 @@ window.__ModuleLoader__.load({
               }))),
             h('div', { className: 'mnote' },
               t('map.sourceCard') + ' / ' + t('map.sourceExif') + '.'))))
+    }
+
+    /**
+     * Поиск по распознанным текстам.
+     *
+     * Ищется по всем `тексты.json` объектов и по текстам хаба; совпадение в
+     * адресе или имени кадра тоже показывает кадр — чтобы можно было найти дом,
+     * даже если табличку на кадре модель не прочла.
+     */
+    const lookText = `
+    .fs13.texts{display:flex;flex-direction:column;gap:10px;padding:12px 16px;overflow:hidden;height:100%;min-height:0}
+    .fs13 .theader{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+    .fs13 .theader .title{flex:none}
+    .fs13 .theader .meta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+    .fs13 .searchbar{display:flex;gap:8px;flex:none}
+    .fs13 .searchbar input{flex:1;min-width:0;font:inherit;font-size:14px;padding:10px 12px;color:#f5f6f7;background:#202326;border:0;border-radius:10px;outline:none}
+    .fs13 .searchbar input:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+    .fs13 .searchbar button{flex:none;min-height:38px;padding:6px 12px;background:#25292c;color:#e3e6e8}
+    .fs13 .tresults{display:flex;flex-direction:column;gap:6px;overflow:auto;min-height:0;padding-right:2px}
+    .fs13 .tresult{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;width:100%;text-align:left;background:#202326;border-radius:11px;padding:10px 12px;min-height:0;height:auto}
+    .fs13 .tresult:hover{background:#282d31}
+    .fs13 .tresult .thead{display:flex;align-items:center;gap:8px;min-width:0;width:100%}
+    .fs13 .tresult .thead strong{font-size:13px;flex:none}
+    .fs13 .tresult .thead small{color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .tresult .ttext{font-size:13px;line-height:1.45;color:#e3e6e8;white-space:pre-wrap;overflow-wrap:anywhere}
+    .fs13 .tresult .tnote{font-size:11px;color:var(--muted);padding:0}
+    .fs13 .tnote{font-size:12px;line-height:1.5;color:var(--muted);padding:6px 4px}
+    .fs13 .tsaved{font-size:13px;line-height:1.45;color:#e3e6e8;background:#1c2724;border-radius:10px;padding:9px 11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+    .fs13 .savedtext{display:flex;flex-direction:column;gap:4px;flex:none}
+    .fs13 .savedtext .shead{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:var(--muted)}
+    .fs13 .savedtext .shead .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .tempty{font-size:12px;color:var(--muted);line-height:1.45}
+    @container fest (max-width:540px){
+      .fs13.texts{padding:10px 12px}
+    }
+    `
+    function TextSearchScreen({ sessionId, t, invoke, onBack, onOpenObject }) {
+      const [query, setQuery] = React.useState('')
+      const [shown, setShown] = React.useState('')
+      const [result, setResult] = React.useState(undefined)
+      const [error, setError] = React.useState(undefined)
+      const [busy, setBusy] = React.useState(false)
+      const alive = React.useRef(true)
+
+      React.useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+
+      const search = async (value) => {
+        const clean = String(value ?? '').trim()
+        if (clean === '') { setResult(undefined); setShown(''); return }
+        setBusy(true); setError(undefined); setShown(clean)
+        try {
+          const value = await invoke('searchTexts', { sessionId, query: clean })
+          if (alive.current) setResult(value)
+        } catch (failure) {
+          if (alive.current) setError(failure.message)
+        } finally {
+          if (alive.current) setBusy(false)
+        }
+      }
+
+      const matches = result?.matches ?? []
+      return h('div', { className: 'fs13 texts' },
+        h('style', null, styles13 + lookText),
+        h('div', { className: 'theader' },
+          h(IconButton, { name: 'back', label: t('panel.back'), onClick: onBack }),
+          h('div', { className: 'title cut' }, t('text.search')),
+          h('div', { className: 'meta' },
+            result === undefined ? t('text.searchHint') : `${t('text.found')}: ${matches.length}`)),
+        h('div', { className: 'searchbar' },
+          h('input', {
+            autoFocus: true, type: 'search', value: query,
+            placeholder: t('text.searchHint'),
+            'aria-label': t('text.search'),
+            onChange: event => setQuery(event.target.value),
+            onKeyDown: event => { if (event.key === 'Enter') search(query) },
+          }),
+          h('button', { type: 'button', disabled: busy, onClick: () => search(query) },
+            busy ? t('panel.loading') : h(Icon, { name: 'search', size: 15 }))),
+        error !== undefined && h('div', { className: 'tnote', role: 'alert' }, t('panel.error') + ': ' + error),
+        result === undefined
+          ? h('div', { className: 'tnote' }, t('text.searchHint'))
+          : matches.length === 0
+            ? h('div', { className: 'tnote' }, t('text.searchEmpty') + ' — «' + shown + '»')
+            : h('div', { className: 'tresults' },
+                matches.map((item, index) => h('button', {
+                  key: JSON.stringify([item.folder, item.id, item.photo, index]),
+                  type: 'button', className: 'tresult',
+                  title: (item.kind === 'hub' ? t('hub.title') : item.title) + (item.photo ? ' · ' + item.photo : ''),
+                  onClick: () => onOpenObject(item.folder === 'Хаб' ? undefined : item.folder, item.photo),
+                },
+                h('div', { className: 'thead' },
+                  h('strong', null, item.kind === 'hub' ? t('hub.title') : item.title),
+                  h('small', null, [
+                    item.id ? t('text.objectFrame') + ' ' + item.id : '',
+                    item.photo ?? '',
+                    item.model ? t('text.source') + ': ' + String(item.model).split('/').pop() : '',
+                  ].filter(Boolean).join(' · '))),
+                item.text !== '' && h('div', { className: 'ttext' }, item.text),
+                item.text === '' && h('div', { className: 'tnote' }, 'совпадение по адресу или имени кадра'))))
+      )
     }
 
     function StudioFrame({sessionId,item,photo,hub,onOpen,more}) {
@@ -1715,6 +1886,8 @@ window.__ModuleLoader__.load({
       const [actions, setActions] = React.useState([])
       const [editingActions, setEditingActions] = React.useState(false)
       const [report, setReport] = React.useState(undefined)
+      const [ocrBusy, setOcrBusy] = React.useState(false)
+      const [ocrError, setOcrError] = React.useState(undefined)
       // Своя ошибка экрана: загрузка и открытие папки сообщают сюда, а не
       // всплывают в консоль, которую человек не видит.
       const [error, setError] = React.useState(undefined)
@@ -1809,6 +1982,23 @@ window.__ModuleLoader__.load({
         } catch { /* окно само не покажет ошибку */ }
       }
 
+      /** Распознать текст на отмеченных кадрах или на текущем. */
+      const recognize = async (force = false) => {
+        if (ocrBusy) return
+        const photos = batch ? targets : current ? [current.name] : []
+        if (photos.length === 0) return
+        setOcrBusy(true); setOcrError(undefined)
+        try {
+          const result = await invoke('recognizeText', { sessionId, folder, photos, force })
+          await load()
+          if (result.failed?.length) setOcrError(result.failed.map(item => item.name + ' — ' + item.message).join('; '))
+        } catch (failure) {
+          setOcrError(failure.message)
+        } finally {
+          setOcrBusy(false)
+        }
+      }
+
       const [bin,setBin]=React.useState(null)
       const trash=detail.trash??[]
       const moveVariant=async(p,variant,restore=false)=>{
@@ -1852,7 +2042,7 @@ window.__ModuleLoader__.load({
               h('input',{type:'range',min:0,max:100,value:pos,'aria-label':'Граница сравнения',onChange:e=>setPos(Number(e.target.value))}))),
             comparing&&!before.url&&h('span',{className:'badge'},before.failed?'Оригинал недоступен':t('panel.loading'))))
       return h('div',{className:'fs13',style:{position:'relative'}},
-        h('style',null,styles13+look17+sources18),
+        h('style',null,styles13+look17+sources18+lookText),
         bin&&h('div',{className:'veil17',onKeyDown:e=>{if(e.key==='Escape'&&!busy)setBin(null)}},
           h('div',{className:'box17',role:'dialog','aria-modal':true,'aria-label':'Корзина'},
             h('div',{className:'line spread'},h('strong',null,bin==='list'?'Корзина':'Удалить кадр '+bin.id+'?'),
@@ -1894,8 +2084,27 @@ window.__ModuleLoader__.load({
                   h('div',{className:'target'},ids+' · '+sourceLabel),
                   input.failed&&h('small',null,'Не удалось загрузить источник')):h('div',null,'Добавьте фото'),
               batch?control('Снять отметки',()=>setChecked(new Set())):
-                h('div',{className:'line'},h(IconButton,{name:'edit',label:t('panel.actionsTitle'),onClick:()=>setEditingActions(true)}),current&&h(IconButton,{name:'trash',disabled:busy,label:'Удалить кадр '+current.id,onClick:()=>setBin(current)}))),
+                h('div',{className:'line'},
+                  h(IconButton,{name:'text',label:t('text.recognize'),disabled:ocrBusy||!current,onClick:()=>recognize(false)}),
+                  h(IconButton,{name:'edit',label:t('panel.actionsTitle'),onClick:()=>setEditingActions(true)}),
+                  current&&h(IconButton,{name:'trash',disabled:busy,label:'Удалить кадр '+current.id,onClick:()=>setBin(current)}))),
             batch&&h('div',{className:'queue19','aria-live':'polite'},queue.map(p=>h('span',{key:p.name},p.id+' · '+formatSource(p,sourceOf(p))))),
+            batch&&h('div',{className:'line'},
+              h('button',{type:'button',disabled:ocrBusy||busy,title:t('text.recognizeSelected'),onClick:()=>recognize(false)},ocrBusy?t('text.recognizing'):t('text.recognizeSelected')+' · '+targets.length),
+              current?.text&&h('button',{type:'button',disabled:ocrBusy||busy,title:t('text.force'),onClick:()=>recognize(true)},t('text.force'))),
+            !batch&&current&&h('div',{className:'savedtext','aria-label':t('text.title')},
+              ocrError!==undefined
+                ? h('div',{role:'alert',className:'tempty'},ocrError)
+                : current.text
+                  ? h(React.Fragment,null,
+                      h('div',{className:'shead'},
+                        h('span',{className:'grow'},
+                          t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():'')),
+                        h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognize(true)})),
+                      h('div',{className:'tsaved'},current.text))
+                  : ocrBusy
+                    ? h('div',{className:'tempty'},t('text.loading'))
+                    : null),
             h('div',{className:'tasks'},actions.map(a=>h('button',{key:a.id,title:a.hint?a.label+' — '+a.hint:a.label,'aria-label':a.label,'aria-pressed':task===a.prompt,disabled:busy,
               className:task===a.prompt?'on':'',onClick:()=>setTask(a.prompt)},shortAction27.get(a.label)??a.label))),
             h('div',{className:'prompt'},
@@ -2044,6 +2253,7 @@ window.__ModuleLoader__.load({
       const [opened, setOpened] = React.useState(undefined)
       const [hub, setHub] = React.useState(false)
       const [mapOpen, setMapOpen] = React.useState(false)
+      const [searchOpen, setSearchOpen] = React.useState(false)
       const [node, setNode] = React.useState(false)
       const [creating, setCreating] = React.useState(false)
       const [name, setName] = React.useState('')
@@ -2115,6 +2325,7 @@ window.__ModuleLoader__.load({
 
         h(IconButton, { name: 'refresh', label: t('panel.refresh'), onClick: load }),
         h(IconButton, { name: 'map', label: t('map.open'), onClick: () => setMapOpen(true) }),
+        h(IconButton, { name: 'search', label: t('text.search'), onClick: () => setSearchOpen(true) }),
         h(IconButton, {
           name: 'close',
           label: t('panel.unbind'),
@@ -2185,6 +2396,21 @@ window.__ModuleLoader__.load({
           onBack: () => { setMapOpen(false); load() },
           onOpenObject: folder => {
             setMapOpen(false); setHub(false); setOpened({ folder }); load()
+          },
+        }))
+      }
+      if (searchOpen) {
+        return withNode(h(TextSearchScreen, {
+          sessionId, t, invoke,
+          onBack: () => setSearchOpen(false),
+          onOpenObject: (folder, photo) => {
+            setSearchOpen(false)
+            if (folder === undefined) {
+              setHub(photo ? { photo } : true)
+            } else {
+              setHub(false); setOpened({ folder, photo })
+            }
+            load()
           },
         }))
       }

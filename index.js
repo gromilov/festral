@@ -22,6 +22,22 @@ const BIND_DIR = '.фестрал'
 const BIND_FILE = 'привязка.json'
 /** Стандартная папка сортировки: только просмотр и раскладка по объектам. */
 const HUB_DIR = 'Хаб'
+/** Распознанный текст кадров объекта: карта id → { файл, текст, модель… }. */
+const TEXTS_FILE = 'тексты.json'
+/** Тексты кадров хаба лежат рядом с привязкой, а не в папке хаба. */
+const HUB_TEXTS_FILE = 'тексты-хаба.json'
+/** Промпт распознавания текста на кадре. Только текст, без описаний. */
+const OCR_PROMPT = [
+  'Ты — OCR для фотографий домов. Внимательно рассмотри всё изображение,',
+  'включая мелкие детали по краям.',
+  'Выпиши дословно весь читаемый текст: номер дома на табличке, название улицы,',
+  'мемориальные и информационные доски, вывески, номера машин, объявления.',
+  'Особое внимание адресным табличкам: они часто маленькие, тёмные или синие,',
+  'и стоят у входа или на углу.',
+  'По одной надписи в строке, в порядке сверху вниз.',
+  'Не описывай фотографию, не добавляй пояснений, не переводи и не угадывай.',
+  'Если читаемого текста нет — верни пустую строку.',
+].join(' ')
 /** Лицо хаба: оживший портрет Кашлак, его постер и мини-галерея. */
 const ASSET_DIR = fileURLToPath(new URL('./assets/', import.meta.url))
 const ASSETS = new Map([
@@ -1039,12 +1055,18 @@ export class FestralService {
     const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
     const dir = join(catalogRoot, HUB_DIR)
     const photos = await this.hubPhotosOf(dir)
+    const texts = await this.readTexts(this.hubTextsPath(root))
     const listing = await this.listObjects(sessionId, photos)
     return {
       folder: HUB_DIR,
       path: dir,
       exists: await this.hubExists(dir),
-      photos,
+      photos: photos.map(photo => ({
+        ...photo,
+        text: texts[photo.name]?.['текст'] ?? null,
+        textModel: texts[photo.name]?.['модель'] ?? null,
+      })),
+      ocrModel: this.config.ocrModel,
       objects: listing.objects.map(item => ({
         folder: item.folder,
         title: item.title,
@@ -1164,6 +1186,350 @@ export class FestralService {
     return { bytes, type }
   }
 
+  /** Путь к хранилищу текстов объекта: `тексты.json` в папке объекта. */
+  textsPath(dir) {
+    return join(dir, TEXTS_FILE)
+  }
+
+  /** Путь к хранилищу текстов хаба — рядом с привязкой, не в папке хаба. */
+  hubTextsPath(root) {
+    return join(root, BIND_DIR, HUB_TEXTS_FILE)
+  }
+
+  /**
+   * Прочитать хранилище распознанных текстов.
+   *
+   * Формат — карта `id → { файл, текст, модель, когда }`. Ключ — короткий id
+   * кадра, поэтому переименование файла текст не теряет. Битый JSON не валит
+   * чтение: он возвращается пустым и перезаписывается при следующей записи.
+   * @param file - путь к файлу.
+   * @returns карта текстов.
+   */
+  async readTexts(file) {
+    let raw
+    try {
+      raw = await readFile(file, 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') return {}
+      throw error
+    }
+    try {
+      const parsed = JSON.parse(raw)
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch (error) {
+      this.ctx.logger?.warn?.(`festral: тексты не разобраны (${file}): ${error.message}`)
+      return {}
+    }
+  }
+
+  /** Записать хранилище текстов целиком. */
+  async writeTexts(file, texts) {
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, JSON.stringify(texts, null, 2) + '\n', 'utf8')
+  }
+
+  /**
+   * Вызвать зрячую модель и вернуть распознанный текст.
+   *
+   * Модель задаётся явно, карточкой объекта (`модель_текста`) или умолчанием
+   * `ocrModel`. Ответ читается из `choices[0].message.content`; если провайдер
+   * вернул ошибку внутри успешного JSON, это тоже ошибка, а не пустой текст.
+   * @param file - путь к кадру.
+   * @param model - идентификатор модели.
+   * @returns `{ текст, модель, стоимость, мс }`.
+   */
+  async recognize(file, model) {
+    const key = await this.routerKey()
+    if (key === undefined) throw new FestralError('festral/no-key', 'Нет ключа RouterAI')
+    // Кадр уменьшается перед отправкой: исходники бывают 3000×4000 и весят
+    // несколько мегабайт. В base64 такой кадр модель обрабатывает дольше
+    // 90 секунд и отвечает таймаутом, хотя на 1600 px читает те же таблички за
+    // секунды и дешевле. Масштаб только уменьшает; ориентацию выравнивает
+    // `rotate()` по EXIF.
+    let bytes
+    let mime = 'image/jpeg'
+    try {
+      const sharp = await loadSharp()
+      bytes = await sharp(await readFile(file))
+        .rotate()
+        .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 86 })
+        .toBuffer()
+    } catch {
+      // Без sharp — отправляем оригинал как есть; тип по расширению.
+      const extension = extname(file).slice(1).toLowerCase()
+      mime = extension === 'jpg' || extension === 'jpeg'
+        ? 'image/jpeg'
+        : extension === 'webp' ? 'image/webp' : extension === 'bmp' ? 'image/bmp' : 'image/png'
+      bytes = await readFile(file)
+    }
+    const started = Date.now()
+    const response = await fetch(`${this.config.baseURL ?? 'https://routerai.ru/api/v1'}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        max_tokens: 900,
+        temperature: 0,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: OCR_PROMPT },
+            { type: 'image_url', image_url: { url: `data:${mime};base64,${bytes.toString('base64')}` } },
+          ],
+        }],
+      }),
+      // 1600 px обычно обрабатывается за 2–20 с, но провайдер бывает занят:
+      // 120 с — предел ожидания одного кадра.
+      signal: AbortSignal.timeout(120000),
+    })
+    const raw = await response.text()
+    let payload
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      throw new FestralError('festral/ocr-failed', `Распознавание: HTTP ${response.status}, не JSON: ${raw.slice(0, 200)}`)
+    }
+    if (!response.ok) {
+      throw new FestralError('festral/ocr-failed', `Распознавание: HTTP ${response.status}: ${raw.slice(0, 300)}`)
+    }
+    if (payload.error !== undefined) {
+      // Провайдер иногда отдаёт HTTP 200 с объектом ошибки внутри ответа.
+      throw new FestralError('festral/ocr-failed', `Распознавание: ${String(payload.error.message ?? JSON.stringify(payload.error)).slice(0, 300)}`)
+    }
+    const content = payload.choices?.[0]?.message?.content
+    const rawText = Array.isArray(content)
+      ? content.map(part => (typeof part === 'string' ? part : part?.text ?? '')).join('\n')
+      : typeof content === 'string' ? content : ''
+    // Модель нередко отвечает невидимым символом вместо пустой строки —
+    // «текста нет» должно быть именно пустым.
+    const text = rawText
+      .replace(/^\s*```\s*/u, '')
+      .replace(/\s*```\s*$/u, '')
+      .replace(/[\u200b\u200c\u200d\ufeff]/gu, '')
+      .trim()
+    return {
+      text,
+      model,
+      cost: Number(payload.usage?.cost ?? 0),
+      ms: Date.now() - started,
+      usage: payload.usage ?? {},
+    }
+  }
+
+  /**
+   * Распознать текст на кадрах объекта и сохранить его.
+   *
+   * Текст пишется в `тексты.json` рядом с карточкой; ключ — короткий id, поэтому
+   * переименование кадра его не теряет. Уже распознанные кадры по умолчанию не
+   * пересчитываются (`force` — пересчитать). Ошибка одного кадра не прячет
+   * остальные: она попадает в `failed`.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param options - `photos` (имена; пусто — все), `model`, `force`.
+   * @returns распознанные тексты, стоимость и неудачи.
+   */
+  async recognizePhotos(sessionId, folder, options = {}) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const card = await this.readObjectAt(dir)
+    if (card === undefined) {
+      throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+    }
+    const photos = await this.photosOf(dir)
+    const wanted = Array.isArray(options.photos) && options.photos.length > 0
+      ? photos.filter(photo => options.photos.includes(photo.name))
+      : photos
+    const model = [options.model, card.data['модель_текста'], this.config.ocrModel]
+      .find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
+      .trim()
+    const file = this.textsPath(dir)
+    const texts = await this.readTexts(file)
+    const done = []
+    const failed = []
+    let total = 0
+    for (const photo of wanted) {
+      const known = texts[photo.id]
+      if (options.force !== true && typeof known?.текст === 'string' && known['файл'] === photo.name) {
+        done.push({ id: photo.id, name: photo.name, text: known['текст'], model: known['модель'], cached: true, cost: 0 })
+        continue
+      }
+      try {
+        const result = await this.recognize(photo.original, model)
+        total += result.cost
+        texts[photo.id] = {
+          файл: photo.name,
+          текст: result.text,
+          модель: result.model,
+          когда: new Date().toISOString(),
+          стоимость: result.cost,
+        }
+        done.push({ id: photo.id, name: photo.name, text: result.text, model: result.model, cached: false, cost: result.cost })
+        await this.writeTexts(file, texts)
+      } catch (error) {
+        failed.push({ id: photo.id, name: photo.name, message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    if (total > 0) {
+      // Стоимость распознавания — отдельный счётчик: она не должна попадать в
+      // «цену принятого кадра», иначе статистика генераций начнёт врать.
+      const tally = card.data['счёт'] ?? (card.data['счёт'] = { генераций: 0, стоимость: 0, валюта: 'RUB' })
+      const ocr = tally['распознавание'] ?? { кадров: 0, стоимость: 0 }
+      ocr['кадров'] = (ocr['кадров'] ?? 0) + done.filter(item => item.cached === false).length
+      ocr['стоимость'] = Math.round(((ocr['стоимость'] ?? 0) + total) * 100) / 100
+      tally['распознавание'] = ocr
+      await this.writeCard(dir, card.data, card.body)
+    }
+    if (done.some(item => item.cached === false)) {
+      await this.appendLog(dir, {
+        операция: 'распознавание_текста',
+        модель: model,
+        кадров: done.filter(item => item.cached === false).length,
+        стоимость: Math.round(total * 100) / 100,
+      })
+    }
+    return {
+      folder,
+      model,
+      done: done.map(item => ({ ...item, text: item.text })),
+      failed,
+      total: Math.round(total * 100) / 100,
+      texts,
+    }
+  }
+
+  /**
+   * Распознать текст на кадрах хаба.
+   *
+   * Хаб нельзя редактировать, но текст — не правка кадра: это заметка рядом с
+   * привязкой (`тексты-хаба.json`). При переносе кадра в объект его текст
+   * переносится в `тексты.json` нового объекта.
+   * @param sessionId - сессия.
+   * @param options - `photos` (имена; пусто — все), `model`, `force`.
+   * @returns распознанные тексты, стоимость и неудачи.
+   */
+  async recognizeHubPhotos(sessionId, options = {}) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) {
+      throw new FestralError('festral/not-bound', 'Рабочая область не привязана к Фестралу')
+    }
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    const hubDir = join(catalogRoot, HUB_DIR)
+    const hubSource = join(hubDir, SRC_DIR)
+    const photos = await this.hubPhotosOf(hubDir)
+    const wanted = Array.isArray(options.photos) && options.photos.length > 0
+      ? photos.filter(photo => options.photos.includes(photo.name))
+      : photos
+    const model = [options.model, this.config.ocrModel]
+      .find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
+      .trim()
+    const file = this.hubTextsPath(root)
+    const texts = await this.readTexts(file)
+    const done = []
+    const failed = []
+    let total = 0
+    for (const photo of wanted) {
+      const known = texts[photo.name]
+      if (options.force !== true && typeof known?.текст === 'string') {
+        done.push({ name: photo.name, text: known['текст'], model: known['модель'], cached: true, cost: 0 })
+        continue
+      }
+      try {
+        const result = await this.recognize(join(hubSource, photo.name), model)
+        total += result.cost
+        texts[photo.name] = {
+          имя: photo.name,
+          текст: result.text,
+          модель: result.model,
+          когда: new Date().toISOString(),
+          стоимость: result.cost,
+        }
+        done.push({ name: photo.name, text: result.text, model: result.model, cached: false, cost: result.cost })
+        await this.writeTexts(file, texts)
+      } catch (error) {
+        failed.push({ name: photo.name, message: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return { model, done, failed, total: Math.round(total * 100) / 100, texts }
+  }
+
+  /**
+   * Прочитать тексты кадров объекта.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @returns карта id → текст.
+   */
+  async objectTexts(sessionId, folder) {
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const texts = await this.readTexts(this.textsPath(dir))
+    return { folder, texts }
+  }
+
+  /**
+   * Поиск по всем распознанным текстам.
+   *
+   * Поиск идёт по `тексты.json` каждого объекта и по текстам хаба. Строка
+   * ищется как подстрока без учёта регистра и ё/е; совпадение в имени кадра или
+   * в адресе объекта тоже попадает в выдачу, чтобы по номеру дома находился и
+   * кадр с нераспознанной табличкой.
+   * @param sessionId - сессия.
+   * @param query - строка поиска.
+   * @returns совпадения по объектам и хабу.
+   */
+  async searchTexts(sessionId, query) {
+    const needle = String(query ?? '').trim().toLocaleLowerCase('ru')
+    if (needle === '') return { query: '', matches: [], empty: true }
+    const norm = value => String(value ?? '').toLocaleLowerCase('ru').replace(/ё/gu, 'е')
+    const wanted = norm(needle)
+    const listing = await this.listObjects(sessionId)
+    if (listing.bound !== true) return { query: needle, matches: [], objects: [], hub: [] }
+    const matches = []
+    for (const item of listing.objects) {
+      const dir = inside(listing.root, item.path)
+      const texts = await this.readTexts(this.textsPath(dir))
+      const card = await this.readObjectAt(dir)
+      const address = norm(`${item.title} ${item.address} ${card?.data['координаты'] ?? ''}`)
+      // Кадры в корзине не показываются в поиске: человек их убрал.
+      const visible = new Map((await this.photosOf(dir)).map(photo => [photo.id, photo]))
+      for (const [id, entry] of Object.entries(texts)) {
+        if (!visible.has(id)) continue
+        const haystack = norm(`${entry?.['текст'] ?? ''} ${entry?.['файл'] ?? ''}`)
+        if (haystack.includes(wanted)) {
+          matches.push({
+            folder: item.folder, title: item.title, id, photo: entry?.['файл'] ?? null,
+            text: entry?.['текст'] ?? '', model: entry?.['модель'] ?? null, kind: 'text',
+          })
+        }
+      }
+      if (address.includes(wanted)) {
+        for (const photo of visible.values()) {
+          if (!texts[photo.id]?.['текст']) {
+            matches.push({
+              folder: item.folder, title: item.title, id: photo.id, photo: photo.name,
+              text: '', model: null, kind: 'address',
+            })
+          }
+        }
+      }
+    }
+    const root = listing.root
+    const hubTexts = await this.readTexts(this.hubTextsPath(root))
+    const hubNames = new Set(await this.namesIn(join(listing.catalogRoot, HUB_DIR, SRC_DIR)))
+    for (const entry of Object.values(hubTexts)) {
+      if (!hubNames.has(entry?.['имя'])) continue
+      if (norm(`${entry?.['текст'] ?? ''} ${entry?.['имя'] ?? ''}`).includes(wanted)) {
+        matches.push({
+          folder: HUB_DIR, title: HUB_DIR, id: null, photo: entry?.['имя'] ?? null,
+          text: entry?.['текст'] ?? '', model: entry?.['модель'] ?? null, kind: 'hub',
+        })
+      }
+    }
+    return { query: needle, matches, objects: [...new Set(matches.map(item => item.folder))], hub: matches.filter(item => item.kind === 'hub') }
+  }
+
   /**
    * Создать папку хаба (исходники), если её нет.
    * @param sessionId - сессия.
@@ -1240,6 +1606,13 @@ export class FestralService {
 
     const moved = []
     const skipped = []
+    // Распознанные тексты кадров хаба переезжают вместе с кадрами: старый id
+    // кадра в хабе уступает новому id в объекте, поэтому ключ меняется.
+    const hubTextsFile = this.hubTextsPath(root)
+    const hubTexts = await this.readTexts(hubTextsFile)
+    const objectTextsFile = this.textsPath(targetDir)
+    const objectTexts = await this.readTexts(objectTextsFile)
+    let textsChanged = false
     for (const name of list) {
       // Только имя файла: путь из браузера не принимаем.
       if (basename(name) !== name || !isImage(name)) {
@@ -1262,9 +1635,25 @@ export class FestralService {
       try {
         await rename(from, join(sourceDir, targetName))
         moved.push({ from: name, to: targetName })
+        const carried = hubTexts[name]
+        if (carried !== undefined) {
+          objectTexts[id] = {
+            файл: targetName,
+            текст: carried['текст'] ?? '',
+            модель: carried['модель'] ?? null,
+            когда: carried['когда'] ?? new Date().toISOString(),
+            стоимость: carried['стоимость'] ?? 0,
+          }
+          delete hubTexts[name]
+          textsChanged = true
+        }
       } catch (error) {
         skipped.push({ name, reason: error.message })
       }
+    }
+    if (textsChanged) {
+      await this.writeTexts(hubTextsFile, hubTexts)
+      await this.writeTexts(objectTextsFile, objectTexts)
     }
     await this.refreshCard(targetDir)
     return { folder: targetFolder, moved, skipped }
@@ -1560,6 +1949,9 @@ export class FestralService {
     const effectiveModel = typeof cardModel === 'string' && cardModel.trim() !== ''
       ? cardModel.trim()
       : this.config.defaultModel
+    const texts = await this.readTexts(this.textsPath(dir))
+    const textModel = [card.data['модель_текста'], this.config.ocrModel]
+      .find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
     return {
       folder,
       path: dir,
@@ -1570,9 +1962,11 @@ export class FestralService {
       created: typeof card.data['создан'] === 'string' ? card.data['создан'] : null,
       tally: card.data['счёт'] ?? { генераций: 0, стоимость: 0, валюта: 'RUB' },
       model: effectiveModel,
+      ocrModel: textModel,
       overlay: card.data['надпись'] ?? {},
       notes: text(card.body, ''),
       log,
+      texts,
       // Раздельные счётчики: исходники и кадры с вариантами — разные числа.
       counts: { originals: photos.length, withVariants, accepted: accepted.accepted },
       trashPreview:true,
@@ -1584,6 +1978,9 @@ export class FestralService {
         id: photo.id,
         name: photo.name,
         title: photo.title,
+        // Распознанный текст кадра, если он уже есть.
+        text: texts[photo.id]?.['текст'] ?? null,
+        textModel: texts[photo.id]?.['модель'] ?? null,
         // В браузер уходят только флаги и имена, а сами байты — отдельным запросом.
         hasResult: photo.chosen !== undefined,
         original: photo.original,
@@ -2071,6 +2468,15 @@ export class FestralService {
       for (const item of moving) {
         if (item.from === item.to) continue
         await rename(join(dir, OUT_DIR, item.from), join(dir, OUT_DIR, item.to))
+      }
+      // Распознанный текст привязан к id, но поле `файл` хранит имя: после
+      // переименования обновляем его, иначе поиск покажет старое имя, а
+      // повторное распознавание сочтёт текст устаревшим.
+      const textsFile = this.textsPath(dir)
+      const texts = await this.readTexts(textsFile)
+      if (texts[id] !== undefined) {
+        texts[id] = { ...texts[id], файл: target }
+        await this.writeTexts(textsFile, texts)
       }
       // Выбор варианта в карточке тоже переезжает на новое имя.
       const card = await this.readObjectAt(dir)
@@ -2828,6 +3234,9 @@ const DEFAULTS = {
   baseURL: 'https://routerai.ru/api/v1',
   apiKeyEnv: 'ROUTERAI_API_KEY',
   defaultModel: 'google/gemini-2.5-flash-image',
+  // Модель распознавания текста. Дешёвая зрячая модель: читает таблички и
+  // доски; задаётся строкой патча, если нужно поменять.
+  ocrModel: 'google/gemini-3-flash-preview',
 }
 
 /**
@@ -3010,6 +3419,18 @@ async function dispatch(service, request, signal) {
       return service.setObjectCoordinates(request.sessionId, request.folder, request.lat, request.lon)
     case 'setAddress':
       return service.setObjectAddress(request.sessionId, request.folder, request.address)
+    case 'recognizeText':
+      return service.recognizePhotos(request.sessionId, request.folder, {
+        photos: request.photos, model: request.model, force: request.force === true,
+      })
+    case 'recognizeHub':
+      return service.recognizeHubPhotos(request.sessionId, {
+        photos: request.photos, model: request.model, force: request.force === true,
+      })
+    case 'objectTexts':
+      return service.objectTexts(request.sessionId, request.folder)
+    case 'searchTexts':
+      return service.searchTexts(request.sessionId, request.query)
     case 'object':
       return service.objectDetail(request.sessionId, request.folder)
     case 'create':
@@ -3670,6 +4091,105 @@ function registerTools(ctx, service) {
       },
       async execute(args, exec) {
         return service.setObjectAddress(exec.agent.id, args.folder, args.address)
+      },
+    })
+
+    add({
+      name: 'recognize_text',
+      description: 'Распознать текст на кадрах объекта зрячей моделью (таблички, номера домов, доски, вывески) и сохранить его в тексты.json. Уже распознанные кадры не пересчитываются без force.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        photos: { type: 'array', items: { type: 'string' }, description: 'Имена кадров; без него — все' },
+        model: { type: 'string', description: 'Модель распознавания; без неё — модель по умолчанию' },
+        force: { type: 'boolean', description: 'Пересчитать даже уже распознанные кадры' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            folder: { type: 'string' },
+            model: { type: 'string' },
+            done: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            failed: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            total: { type: 'number' },
+          },
+          required: ['folder', 'model', 'done', 'failed', 'total'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Распознано: ${value.done.filter(item => !item.cached).length}` +
+          (value.done.some(item => item.cached) ? ` · из кэша: ${value.done.filter(item => item.cached).length}` : '') +
+          ` · ${value.total.toFixed(2)} ₽` +
+          (value.failed.length === 0 ? '' : `\nНе вышло: ${value.failed.map(item => `${item.name} — ${item.message}`).join('; ')}`) +
+          '\n' + value.done.map(item => `- ${item.id}: ${item.text === '' ? '(текста нет)' : item.text.replace(/\n/g, ' / ')}`).join('\n')),
+      },
+      async execute(args, exec) {
+        return service.recognizePhotos(exec.agent.id, args.folder, {
+          photos: args.photos, model: args.model, force: args.force === true,
+        })
+      },
+    })
+
+    add({
+      name: 'recognize_hub_text',
+      description: 'Распознать текст на кадрах хаба и сохранить его рядом с привязкой (тексты-хаба.json). При переносе кадра в объект текст переезжает в тексты.json объекта.',
+      parameters: {
+        photos: { type: 'array', items: { type: 'string' }, description: 'Имена кадров; без него — все' },
+        model: { type: 'string', description: 'Модель распознавания; без неё — модель по умолчанию' },
+        force: { type: 'boolean', description: 'Пересчитать даже уже распознанные кадры' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            model: { type: 'string' },
+            done: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            failed: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            total: { type: 'number' },
+          },
+          required: ['model', 'done', 'failed', 'total'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Распознано в хабе: ${value.done.filter(item => !item.cached).length}` +
+          (value.done.some(item => item.cached) ? ` · из кэша: ${value.done.filter(item => item.cached).length}` : '') +
+          ` · ${value.total.toFixed(2)} ₽` +
+          (value.failed.length === 0 ? '' : `\nНе вышло: ${value.failed.map(item => `${item.name} — ${item.message}`).join('; ')}`)),
+      },
+      async execute(args, exec) {
+        return service.recognizeHubPhotos(exec.agent.id, {
+          photos: args.photos, model: args.model, force: args.force === true,
+        })
+      },
+    })
+
+    add({
+      name: 'search_texts',
+      description: 'Поиск по всем распознанным текстам: по объектам и по хабу. Ищет подстроку без учёта регистра и ё/е; совпадение в адресе или имени кадра тоже попадает в выдачу.',
+      parameters: {
+        query: { type: 'string', required: true, description: 'Что искать: номер дома, улица, имя на доске, вывеска' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            matches: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            objects: { type: 'array', items: { type: 'string' } },
+            hub: { type: 'array', items: { type: 'object', additionalProperties: true } },
+          },
+          required: ['query', 'matches'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          value.matches.length === 0
+            ? `По запросу «${value.query}» ничего не найдено`
+            : value.matches.map(item =>
+              `- ${item.title}${item.id ? ' · ' + item.id : ''}${item.photo ? ' · ' + item.photo : ''}` +
+              (item.text ? ': ' + item.text.replace(/\n/g, ' / ') : ' (совпадение в адресе)')).join('\n')),
+      },
+      async execute(args, exec) {
+        return service.searchTexts(exec.agent.id, args.query)
       },
     })
 }
