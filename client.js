@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-38'
+    const BUILD = 'ui-39'
 
     /**
      * Ловушка ошибок.
@@ -183,6 +183,8 @@ window.__ModuleLoader__.load({
         'text.recognizeSelected': 'Распознать отмеченные',
         'text.recognizing': 'Распознаю…',
         'text.force': 'Распознать заново',
+        'text.expand': 'Показать текст',
+        'text.collapse': 'Свернуть текст',
         'text.empty': 'Текста не видно',
         'text.loading': 'Распознаю текст…',
         'text.search': 'Поиск по текстам',
@@ -306,6 +308,8 @@ window.__ModuleLoader__.load({
         'text.recognizeSelected': 'Recognize selected',
         'text.recognizing': 'Recognizing…',
         'text.force': 'Recognize again',
+        'text.expand': 'Show text',
+        'text.collapse': 'Hide text',
         'text.empty': 'No text visible',
         'text.loading': 'Recognizing text…',
         'text.search': 'Search texts',
@@ -783,8 +787,9 @@ window.__ModuleLoader__.load({
       const [name, setName] = React.useState('')
       const [address, setAddress] = React.useState('')
       const [report, setReport] = React.useState(undefined)
-      const [ocrBusy, setOcrBusy] = React.useState(false)
-      const [ocrError, setOcrError] = React.useState(undefined)
+  const [ocrBusy, setOcrBusy] = React.useState(false)
+  const [ocrError, setOcrError] = React.useState(undefined)
+  const [textOpenFor, setTextOpenFor] = React.useState(undefined)
       const alive = React.useRef(true)
 
       const load = React.useCallback(async () => {
@@ -873,6 +878,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await invoke('recognizeHub', { sessionId, photos, force })
           await load()
+          if (current) setTextOpenFor(current.name)
           if (result.failed?.length) setOcrError(result.failed.map(item => item.name + ' — ' + item.message).join('; '))
         } catch (failure) {
           setOcrError(failure.message)
@@ -935,11 +941,17 @@ window.__ModuleLoader__.load({
               ocrError!==undefined
                 ? h('div',{role:'alert',className:'tempty'},ocrError)
                 : current.text
-                  ? h(React.Fragment,null,
-                      h('div',{className:'shead'},
-                        h('span',{className:'grow'},t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():'')),
-                        h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognizeHub(true)})),
-                      h('div',{className:'tsaved'},current.text))
+                  ? (() => {
+                      const open = textOpenFor === current.name
+                      return h(React.Fragment,null,
+                        h('div',{className:'shead'},
+                          h('button',{type:'button',className:'stoggle','aria-expanded':open,title:open?t('text.collapse'):t('text.expand'),
+                            onClick:()=>setTextOpenFor(old=>old===current.name?undefined:current.name)},
+                            h(Icon,{name:open?'chevronUp':'chevronDown',size:13}),
+                            h('span',{className:'grow'},t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():''))),
+                          h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognizeHub(true)})),
+                        open && h('div',{className:'tsaved'},current.text))
+                    })()
                   : ocrBusy
                     ? h('div',{className:'tempty'},t('text.loading'))
                     : h('button',{type:'button',className:'fitb',disabled:busy,onClick:()=>recognizeHub(false)},t('text.recognize'))),
@@ -1351,7 +1363,12 @@ window.__ModuleLoader__.load({
     .fs13 .savedtext{display:flex;flex-direction:column;gap:4px;flex:none}
     .fs13 .savedtext .shead{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;color:var(--muted)}
     .fs13 .savedtext .shead .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .savedtext .stoggle{flex:0 1 auto;min-width:0;min-height:24px;padding:2px 4px;gap:4px;justify-content:flex-start;font-size:11px;color:var(--muted)}
+    .fs13 .savedtext .stoggle:hover:not(:disabled){color:#e3e6e8}
     .fs13 .tempty{font-size:12px;color:var(--muted);line-height:1.45}
+    @container fest (max-width:939px){
+      .fs13 .layout{grid-template-rows:auto minmax(282px,1fr) auto}
+    }
     @container fest (max-width:540px){
       .fs13.texts{padding:10px 12px}
     }
@@ -1888,6 +1905,7 @@ window.__ModuleLoader__.load({
       const [report, setReport] = React.useState(undefined)
       const [ocrBusy, setOcrBusy] = React.useState(false)
       const [ocrError, setOcrError] = React.useState(undefined)
+      const [textOpenFor, setTextOpenFor] = React.useState(undefined)
       // Своя ошибка экрана: загрузка и открытие папки сообщают сюда, а не
       // всплывают в консоль, которую человек не видит.
       const [error, setError] = React.useState(undefined)
@@ -1991,6 +2009,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await invoke('recognizeText', { sessionId, folder, photos, force })
           await load()
+          if (current) setTextOpenFor(current.name)
           if (result.failed?.length) setOcrError(result.failed.map(item => item.name + ' — ' + item.message).join('; '))
         } catch (failure) {
           setOcrError(failure.message)
@@ -2096,12 +2115,18 @@ window.__ModuleLoader__.load({
               ocrError!==undefined
                 ? h('div',{role:'alert',className:'tempty'},ocrError)
                 : current.text
-                  ? h(React.Fragment,null,
-                      h('div',{className:'shead'},
-                        h('span',{className:'grow'},
-                          t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():'')),
-                        h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognize(true)})),
-                      h('div',{className:'tsaved'},current.text))
+                  ? (() => {
+                      const open = textOpenFor === current.name
+                      return h(React.Fragment,null,
+                        h('div',{className:'shead'},
+                          h('button',{type:'button',className:'stoggle','aria-expanded':open,title:open?t('text.collapse'):t('text.expand'),
+                            onClick:()=>setTextOpenFor(old=>old===current.name?undefined:current.name)},
+                            h(Icon,{name:open?'chevronUp':'chevronDown',size:13}),
+                            h('span',{className:'grow'},
+                              t('text.title')+' · '+(current.textModel?String(current.textModel).split('/').pop():''))),
+                          h(IconButton,{name:'refresh',size:13,disabled:ocrBusy||busy,label:t('text.force'),onClick:()=>recognize(true)})),
+                        open && h('div',{className:'tsaved'},current.text))
+                    })()
                   : ocrBusy
                     ? h('div',{className:'tempty'},t('text.loading'))
                     : null),
