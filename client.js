@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-39'
+    const BUILD = 'ui-40'
 
     /**
      * Ловушка ошибок.
@@ -1442,28 +1442,26 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function StudioFrame({sessionId,item,photo,hub,onOpen,more}) {
+    function StudioFrame({sessionId,item,photo,hub,onOpen}) {
       const variant=hub?null:sourceOf(photo)
       const {url,failed}=usePhotoUrl(sessionId,item.folder||'',photo.name,hub?'hubThumb':variant?'result':'original',0,variant||undefined)
       const title=(item.title||'Хаб')+' · '+(photo.id||photo.name)
       return h('button',{className:'frame30',title,'aria-label':title,onClick:()=>onOpen(photo.name)},
-        url?h('img',{src:url,alt:'',decoding:'async'}):failed?'—':'…',
-        more>0&&h('span',null,'+'+more))
+        url?h('img',{src:url,alt:'',decoding:'async'}):failed?'—':'…')
     }
 
-    // Подгружаем только видимые строки и только кадры, помещающиеся в сетку.
+    // Подгружаем только видимые строки и только обложку: в списке у объекта
+    // одна фотография, остальные видны при открытии объекта.
     function ObjectRow({sessionId,item,invoke,onOpen,t,hub=false}) {
       const row=React.useRef(null)
       const [visible,show]=React.useState(typeof IntersectionObserver==='undefined')
-      const [cols,resize]=React.useState(3)
       const [data,setData]=React.useState(null)
       const [stamp,setStamp]=React.useState(0)
       React.useEffect(()=>{
         if(!row.current)return
         const observer=new IntersectionObserver(([entry])=>show(entry.isIntersecting),{rootMargin:'160px'})
-        const size=new ResizeObserver(([entry])=>resize(Math.min(9,Math.max(2,Math.floor((entry.contentRect.width+8)/133)))))
-        observer.observe(row.current);size.observe(row.current)
-        return ()=>{observer.disconnect();size.disconnect()}
+        observer.observe(row.current)
+        return ()=>observer.disconnect()
       },[])
       React.useEffect(()=>{
         if(!visible||!item.photos||data?.item===item)return
@@ -1485,8 +1483,8 @@ window.__ModuleLoader__.load({
           h('strong',null,title),
           item.address&&item.address!==title&&h('small',{title:item.address},item.address),
           h('small',null,(item.photos??0)+' фото'+(item.cleaned?' · '+item.cleaned+' с версиями':''))),
-        h('div',{ref:row,className:'strip30',style:{'--cols':cols}},
-          visible&&photos.slice(0,cols).map((photo,i)=>h(StudioFrame,{key:stamp+':'+photo.name,sessionId,item,photo,hub,onOpen,more:i===cols-1?item.photos-cols:0})),
+        h('div',{ref:row,className:'strip30'},
+          visible&&photos.slice(0,1).map(photo=>h(StudioFrame,{key:stamp+':'+photo.name,sessionId,item,photo,hub,onOpen})),
           !photos.length&&h('button',{className:'frame30',onClick:()=>onOpen(item.cover)},item.photos?'…':'Нет фото')))
     }
     const look17=`
@@ -1499,7 +1497,7 @@ window.__ModuleLoader__.load({
     .studio30 .label30 strong{font-size:clamp(16px,2cqw,20px);font-weight:600;letter-spacing:-.3px;overflow-wrap:anywhere}
     .studio30 .label30 small{font-size:12px;color:var(--dsw-alias-label-secondary);max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .studio30 .row30:hover strong{color:#a4e7cd}
-    .studio30 .strip30{display:grid;gap:8px;grid-template-columns:repeat(var(--cols),minmax(0,1fr));min-width:0}
+    .studio30 .strip30{display:grid;gap:8px;grid-template-columns:minmax(0,1fr);min-width:0;width:clamp(132px,18cqw,176px)}
     .studio30 .strip30:before{content:'';grid-area:1/1;aspect-ratio:5/4;width:100%;pointer-events:none}
     .studio30 .frame30:first-child{grid-area:1/1}
     .studio30 .frame30{position:relative;overflow:hidden;aspect-ratio:5/4;width:100%;background:#24272a;border-radius:9px}
