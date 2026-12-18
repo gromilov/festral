@@ -26,6 +26,8 @@ const HUB_DIR = 'Хаб'
 const TEXTS_FILE = 'тексты.json'
 /** Тексты кадров хаба лежат рядом с привязкой, а не в папке хаба. */
 const HUB_TEXTS_FILE = 'тексты-хаба.json'
+/** Состояние редактора кадра: слои правок по вариантам и черновики. */
+const EDITS_FILE = 'правки.json'
 /** Снимок того, что человек видит в панели сейчас (пишет клиент, читает агент). */
 const PRESENCE_FILE = 'присутствие.json'
 /** Через сколько секунд без пульса снимок панели считается устаревшим. */
@@ -85,6 +87,173 @@ function themeFromSaitikLang(source) {
   } catch {
     return undefined
   }
+}
+
+/** Число из слоя редактора; мусор заменяется значением по умолчанию. */
+function layerNumber(value, fallback) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+/** Цвет только в виде #rgb/#rrggbb/#rrggbbaa: остальное не попадает в SVG. */
+function layerColor(value, fallback) {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{3,8}$/u.test(value) ? value : fallback
+}
+
+/** Экранирование текста для SVG. */
+function xmlEscape(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+}
+
+/**
+ * Очистить произвольную SVG-инфографику перед вставкой в кадр.
+ *
+ * Плагин рисует в рабочей области человека, но SVG — чужой текст: скрипты,
+ * обработчики событий и внешние ссылки в него попасть не должны.
+ */
+function cleanSvgMarkup(markup) {
+  return String(markup ?? '')
+    .replace(/<script[\s\S]*?<\/script\s*>/giu, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/giu, '')
+    .replace(/<(?:iframe|object|embed)\b[\s\S]*?<\/(?:iframe|object|embed)\s*>/giu, '')
+    .replace(/\son[a-z]+\s*=\s*"(?:[^"]*)"/giu, '')
+    .replace(/\son[a-z]+\s*=\s*'(?:[^']*)'/giu, '')
+    .replace(/\s(?:href|xlink:href)\s*=\s*"(?!(?:#|data:))[^"]*"/giu, '')
+    .replace(/\s(?:href|xlink:href)\s*=\s*'(?!(?:#|data:))[^']*'/giu, '')
+    .replace(/javascript:/giu, '')
+}
+
+/** Вставить SVG-картинку как вложенный элемент в нужном месте кадра. */
+function embeddedSvg(markup, x, y, width, height) {
+  const clean = cleanSvgMarkup(markup).trim()
+  if (clean === '') return ''
+  const open = /<svg\b([^>]*)>/iu.exec(clean)
+  if (open === null) {
+    return `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">${clean}</svg>`
+  }
+  const attributes = open[1].replace(/\s(?:x|y|width|height)\s*=\s*"[^"]*"/giu, '')
+  const inner = clean.slice(open.index + open[0].length)
+  return `<svg x="${x}" y="${y}" width="${width}" height="${height}"${attributes}>${inner}`
+}
+
+/**
+ * Собрать SVG-слой правок в пикселях кадра.
+ *
+ * Клиент строит тот же слой для предпросмотра по тем же правилам, поэтому
+ * сохранённый кадр совпадает с тем, что человек видел. Все координаты слоёв
+ * хранятся в долях ширины кадра — это переживает смену размера превью.
+ */
+function overlaySvg(layers, width, height) {
+  const parts = []
+  for (const layer of Array.isArray(layers) ? layers : []) {
+    if (layer === null || typeof layer !== 'object') continue
+    if (layer.type === 'plate') {
+      const x = layerNumber(layer.x, 0.1) * width
+      const y = layerNumber(layer.y, 0.1) * width
+      const w = Math.max(2, layerNumber(layer.w, 0.3) * width)
+      const h = Math.max(2, layerNumber(layer.h, 0.12) * width)
+      const fontSize = Math.max(1, layerNumber(layer.fontSize, 0.045) * width)
+      const color = layerColor(layer.color, '#ffffff')
+      const background = layerColor(layer.background, '#000000')
+      const backgroundOpacity = Math.min(1, Math.max(0, layerNumber(layer.backgroundOpacity, 0.82)))
+      const border = layerColor(layer.border, '#ffd700')
+      const borderWidth = Math.max(0, layerNumber(layer.borderWidth, 0.008) * width)
+      const radius = Math.max(0, layerNumber(layer.radius, 0.02) * width)
+      const pad = fontSize * 0.35
+      const lineHeight = fontSize * 1.22
+      const lines = String(layer.text ?? '').split(/\r?\n/u)
+      const blockHeight = lines.length * lineHeight
+      const firstBaseline = y + (h - blockHeight) / 2 + (lineHeight - fontSize) / 2 + fontSize * 0.82
+      parts.push(`<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${radius.toFixed(1)}" fill="${background}" fill-opacity="${backgroundOpacity.toFixed(3)}"${borderWidth > 0 ? ` stroke="${border}" stroke-width="${borderWidth.toFixed(1)}"` : ''}/>`)
+      lines.forEach((line, index) => {
+        if (line === '') return
+        const inner = Math.max(w - pad * 2, 1)
+        const estimate = Math.max(1, line.length) * fontSize * 0.62
+        const fit = estimate > inner ? inner / estimate : 1
+        parts.push(`<text x="${(x + pad).toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${color}">${xmlEscape(line)}</text>`)
+      })
+      parts.push('</g>')
+    } else if (layer.type === 'draw') {
+      const color = layerColor(layer.color, '#ff3b30')
+      const strokeWidth = Math.max(0.5, layerNumber(layer.width, 0.006) * width)
+      const points = (Array.isArray(layer.points) ? layer.points : [])
+        .filter(point => Array.isArray(point) && point.length >= 2)
+        .map(point => [layerNumber(point[0], 0) * width, layerNumber(point[1], 0) * width])
+      if (layer.tool === 'rect' && points.length >= 2) {
+        const x1 = Math.min(points[0][0], points[1][0])
+        const y1 = Math.min(points[0][1], points[1][1])
+        const x2 = Math.max(points[0][0], points[1][0])
+        const y2 = Math.max(points[0][1], points[1][1])
+        parts.push(`<rect x="${x1.toFixed(1)}" y="${y1.toFixed(1)}" width="${Math.max(1, x2 - x1).toFixed(1)}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="none" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" rx="${(strokeWidth * 1.5).toFixed(1)}"/>`)
+      } else if (layer.tool === 'arrow' && points.length >= 2) {
+        const [x1, y1] = points[0]
+        const [x2, y2] = points[points.length - 1]
+        const angle = Math.atan2(y2 - y1, x2 - x1)
+        const head = Math.max(strokeWidth * 4, 8)
+        const left = [x2 - head * Math.cos(angle - 0.5), y2 - head * Math.sin(angle - 0.5)]
+        const right = [x2 - head * Math.cos(angle + 0.5), y2 - head * Math.sin(angle + 0.5)]
+        parts.push(`<g><line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" stroke-linecap="round"/><polygon points="${x2.toFixed(1)},${y2.toFixed(1)} ${left[0].toFixed(1)},${left[1].toFixed(1)} ${right[0].toFixed(1)},${right[1].toFixed(1)}" fill="${color}"/></g>`)
+      } else if (points.length >= 2) {
+        parts.push(`<polyline points="${points.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)
+      }
+    } else if (layer.type === 'svg') {
+      const x = layerNumber(layer.x, 0.1) * width
+      const y = layerNumber(layer.y, 0.1) * width
+      const w = Math.max(1, layerNumber(layer.w, 0.3) * width)
+      const h = Math.max(1, layerNumber(layer.h, 0.2) * width)
+      const markup = embeddedSvg(layer.svg, x.toFixed(1), y.toFixed(1), w.toFixed(1), h.toFixed(1))
+      if (markup !== '') parts.push(markup)
+    }
+  }
+  return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`
+}
+
+/** Привести слои редактора к предсказуемой форме перед записью и отрисовкой. */
+function cleanEditorLayers(layers) {
+  const list = Array.isArray(layers) ? layers.slice(0, 300) : []
+  const out = []
+  for (const raw of list) {
+    if (raw === null || typeof raw !== 'object') continue
+    const type = String(raw.type ?? '')
+    if (type === 'plate') {
+      out.push({
+        id: String(raw.id ?? randomUUID()),
+        type,
+        text: String(raw.text ?? '').slice(0, 4000),
+        x: layerNumber(raw.x, 0.1), y: layerNumber(raw.y, 0.1),
+        w: Math.max(0.005, layerNumber(raw.w, 0.3)), h: Math.max(0.005, layerNumber(raw.h, 0.1)),
+        fontSize: Math.max(0.003, layerNumber(raw.fontSize, 0.045)),
+        color: layerColor(raw.color, '#ffffff'),
+        background: layerColor(raw.background, '#000000'),
+        backgroundOpacity: Math.min(1, Math.max(0, layerNumber(raw.backgroundOpacity, 0.82))),
+        border: layerColor(raw.border, '#ffd700'),
+        borderWidth: Math.max(0, Math.min(0.2, layerNumber(raw.borderWidth, 0.008))),
+        radius: Math.max(0, Math.min(0.5, layerNumber(raw.radius, 0.02))),
+      })
+    } else if (type === 'draw') {
+      const tool = ['pen', 'rect', 'arrow'].includes(raw.tool) ? raw.tool : 'pen'
+      const points = (Array.isArray(raw.points) ? raw.points.slice(0, 3000) : [])
+        .filter(point => Array.isArray(point) && point.length >= 2)
+        .map(point => [layerNumber(point[0], 0), layerNumber(point[1], 0)])
+      out.push({
+        id: String(raw.id ?? randomUUID()),
+        type, tool, points,
+        color: layerColor(raw.color, '#ff3b30'),
+        width: Math.max(0.001, Math.min(0.1, layerNumber(raw.width, 0.006))),
+      })
+    } else if (type === 'svg') {
+      out.push({
+        id: String(raw.id ?? randomUUID()),
+        type,
+        svg: cleanSvgMarkup(raw.svg).slice(0, 200000),
+        x: layerNumber(raw.x, 0.1), y: layerNumber(raw.y, 0.1),
+        w: Math.max(0.005, layerNumber(raw.w, 0.3)), h: Math.max(0.005, layerNumber(raw.h, 0.2)),
+      })
+    }
+  }
+  return out
 }
 
 /**
@@ -2978,6 +3147,226 @@ export class FestralService {
     return join(root, BIND_DIR, PRESENCE_FILE)
   }
 
+  /** Путь к состоянию редактора кадра (слои, черновики, сохранённые копии). */
+  editsPath(dir) {
+    return join(dir, EDITS_FILE)
+  }
+
+  /** Прочитать состояние редактора объекта; битый JSON — пустая карта. */
+  async readEdits(dir) {
+    try {
+      const parsed = JSON.parse(await readFile(this.editsPath(dir), 'utf8'))
+      return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+
+  /** Записать состояние редактора объекта. */
+  async writeEdits(dir, edits) {
+    await writeFile(this.editsPath(dir), JSON.stringify(edits, null, 2) + '\n', 'utf8')
+  }
+
+  /**
+   * Состояние редактора для кадра: что редактировать и какие слои уже есть.
+   *
+   * Если в `variant` передан вариант, созданный редактором, отдаём его
+   * исходник и слои — копию можно открыть и поправить. Для обычного варианта
+   * или оригинала отдаём черновик именно этого исходника.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя кадра.
+   * @param variant - вариант-источник или имя копии редактора; без него — оригинал.
+   */
+  async editorState(sessionId, folder, photo, variant) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    if (entry === undefined) {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    const chosen = typeof variant === 'string' && variant !== '' ? variant : null
+    if (chosen !== null && !entry.variants.some(item => item.name === chosen)) {
+      throw new FestralError('festral/no-variant', `Вариант не найден: ${chosen}`)
+    }
+    const edits = await this.readEdits(dir)
+    const row = edits[entry.id] ?? {}
+    const saved = row['варианты'] ?? {}
+    const owned = chosen !== null ? saved[chosen] : undefined
+    let source = chosen
+    let target = null
+    let layers = []
+    if (owned !== undefined) {
+      source = typeof owned['источник'] === 'string' ? owned['источник'] : null
+      target = chosen
+      layers = Array.isArray(owned['слои']) ? owned['слои'] : []
+    } else {
+      const draft = row['черновик']
+      if (draft !== undefined && (draft['источник'] ?? null) === source) {
+        layers = Array.isArray(draft['слои']) ? draft['слои'] : []
+        target = typeof draft['цель'] === 'string' && saved[draft['цель']] !== undefined
+          ? draft['цель'] : null
+      }
+    }
+    const value = {
+      folder, photo,
+      layers: cleanEditorLayers(layers),
+      variants: entry.variants.map(item => item.name),
+      chosen: entry.chosen ?? null,
+    }
+    // null не проходит выходную схему инструмента: необязательные поля
+    // просто не отдаём.
+    if (source !== null) value.source = source
+    if (target !== null) value.target = target
+    return value
+  }
+
+  /**
+   * Сохранить черновик редактора (слои без пересборки кадра).
+   *
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя кадра.
+   * @param state - `{ source, target, layers }`.
+   */
+  async saveEditorDraft(sessionId, folder, photo, state) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    if (entry === undefined) {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    const source = typeof state?.source === 'string' && state.source !== '' ? state.source : null
+    if (source !== null && !entry.variants.some(item => item.name === source)) {
+      throw new FestralError('festral/no-variant', `Вариант не найден: ${source}`)
+    }
+    const edits = await this.readEdits(dir)
+    const row = edits[entry.id] ?? {}
+    row['черновик'] = {
+      'источник': source,
+      'цель': typeof state?.target === 'string' && state.target !== '' ? state.target : null,
+      'слои': cleanEditorLayers(state?.layers),
+      'когда': new Date().toISOString(),
+    }
+    edits[entry.id] = row
+    await this.writeEdits(dir, edits)
+    return { saved: true, layers: row['черновик']['слои'].length }
+  }
+
+  /**
+   * Сохранить правки редактора в готовый кадр.
+   *
+   * Копия всегда новая (`-редN.png`), оригинал и чужие варианты не
+   * перезаписываются. Если `target` — копия, созданная этим же редактором,
+   * пересобираем её из исходника. Слои и источник сохраняются в правки.json,
+   * чтобы копию можно было открыть и поправить позже.
+   * @param sessionId - сессия.
+   * @param folder - папка объекта.
+   * @param photo - имя кадра.
+   * @param options - `{ variant, target, layers }`.
+   */
+  async saveEditor(sessionId, folder, photo, options = {}) {
+    this.assertNotHub(folder)
+    const root = this.workspaceOf(sessionId)
+    const dir = inside(root, join(root, folder))
+    const photos = await this.photosOf(dir)
+    const entry = photos.find(candidate => candidate.name === photo)
+    if (entry === undefined) {
+      throw new FestralError('festral/no-photo', `Кадр не найден: ${photo}`)
+    }
+    const edits = await this.readEdits(dir)
+    const row = edits[entry.id] ?? {}
+    const saved = row['варианты'] ?? {}
+    const target = typeof options.target === 'string' && options.target !== '' ? options.target : null
+    let source = typeof options.variant === 'string' && options.variant !== '' ? options.variant : null
+    let outputName = target
+
+    if (target !== null) {
+      if (saved[target] === undefined) {
+        throw new FestralError('festral/no-editor-copy', 'Перезаписать можно только копию, созданную редактором. Сохраните как новый кадр.')
+      }
+      if (!(await this.namesIn(join(dir, OUT_DIR))).includes(target)) {
+        throw new FestralError('festral/no-variant', `Копия редактора не найдена на диске: ${target}`)
+      }
+      source = typeof saved[target]['источник'] === 'string' ? saved[target]['источник'] : null
+    } else {
+      await mkdir(join(dir, OUT_DIR), { recursive: true })
+      const existing = new Set(await this.namesIn(join(dir, OUT_DIR)))
+      const title = safeStem(entry.title)
+      let number = 1
+      do {
+        outputName = `${entry.id}-${title}-ред${number}.png`
+        number += 1
+      } while (existing.has(outputName))
+    }
+    if (source !== null && !entry.variants.some(item => item.name === source)) {
+      throw new FestralError('festral/no-variant', `Исходник правки не найден: ${source}`)
+    }
+    const sourcePath = source === null
+      ? entry.original
+      : entry.variants.find(item => item.name === source)?.path
+    if (sourcePath === undefined) {
+      throw new FestralError('festral/no-photo', `Исходник правки недоступен: ${photo}`)
+    }
+    const sharp = await loadSharp()
+    const base = await sharp(await readFile(sourcePath)).rotate().toBuffer({ resolveWithObject: true })
+    const width = base.info.width
+    const height = base.info.height
+    if (!width || !height) {
+      throw new FestralError('festral/no-photo', `Кадр не прочитан: ${photo}`)
+    }
+    const layers = cleanEditorLayers(options.layers)
+    const svg = overlaySvg(layers, width, height)
+    const rendered = await sharp(base.data)
+      .composite([{ input: Buffer.from(svg, 'utf8'), top: 0, left: 0 }])
+      .png({ compressionLevel: 6 })
+      .toBuffer()
+    await mkdir(join(dir, OUT_DIR), { recursive: true })
+    await writeFile(join(dir, OUT_DIR, outputName), rendered)
+
+    const now = new Date().toISOString()
+    row['варианты'] = saved
+    saved[outputName] = { 'источник': source, 'слои': layers, 'когда': now }
+    row['черновик'] = { 'источник': source, 'цель': outputName, 'слои': layers, 'когда': now }
+    edits[entry.id] = row
+    await this.writeEdits(dir, edits)
+
+    // Свежая копия становится выбранной: человек ждёт увидеть результат.
+    const card = await this.readObjectAt(dir)
+    if (card !== undefined) {
+      const frames = card.data['кадры'] ?? {}
+      frames[entry.id] = {
+        ...(frames[entry.id] ?? {}),
+        'основа': 'вариант',
+        'выбран': outputName,
+        'выбран_когда': now,
+      }
+      card.data['кадры'] = frames
+      const fresh = await this.photosOf(dir)
+      card.data['фото'] = fresh.length
+      card.data['очищено'] = fresh.filter(item => item.variants.length > 0).length
+      await this.writeCard(dir, card.data, card.body)
+    }
+    await this.appendLog(dir, {
+      операция: 'редактор',
+      файл: photo,
+      вариант: outputName,
+      источник: source ?? 'оригинал',
+      слоёв: layers.length,
+      стоимость: 0,
+    })
+    return {
+      photo,
+      outputName,
+      output: join(dir, OUT_DIR, outputName),
+      layers: layers.length,
+    }
+  }
+
   /**
    * Снимок того, что человек видит в панели: экран, объект, кадр, отметки.
    *
@@ -3529,6 +3918,16 @@ async function dispatch(service, request, signal) {
       return service.panelState(request.sessionId)
     case 'reportPresence':
       return service.reportPresence(request.sessionId, request)
+    case 'editorState':
+      return service.editorState(request.sessionId, request.folder, request.photo, request.variant)
+    case 'saveEditorDraft':
+      return service.saveEditorDraft(request.sessionId, request.folder, request.photo, {
+        source: request.source, target: request.target, layers: request.layers,
+      })
+    case 'saveEditor':
+      return service.saveEditor(request.sessionId, request.folder, request.photo, {
+        variant: request.variant, target: request.target, layers: request.layers,
+      })
     case 'object':
       return service.objectDetail(request.sessionId, request.folder)
     case 'create':
@@ -4332,6 +4731,70 @@ function registerTools(ctx, service) {
       },
       async execute(_args, exec) {
         return service.panelState(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'edit_frame',
+      description: 'Редактор выбранного кадра: нанести текстовую плашку (белый текст, чёрный фон, толстая жёлтая обводка), линии/прямоугольники/стрелки-пометки и SVG-инфографику, затем сохранить в новую копию. Оригинал не перезаписывается; состояние слоёв сохраняется в правки.json и копию можно открыть и поправить.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        photo: { type: 'string', required: true, description: 'Имя кадра' },
+        variant: { type: 'string', description: 'Вариант-источник; без него — оригинал' },
+        target: { type: 'string', description: 'Имя копии редактора для пересохранения; без него — новая копия' },
+        layers: {
+          type: 'array', required: true,
+          description: 'Слои: {type:"plate",text,x,y,w,h,fontSize,color,background,border,borderWidth} | {type:"draw",tool:"pen|rect|arrow",points,color,width} | {type:"svg",svg,x,y,w,h}; координаты в долях ширины кадра',
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            photo: { type: 'string' },
+            outputName: { type: 'string' },
+            output: { type: 'string' },
+            source: { type: 'string' },
+            layers: { type: 'number' },
+          },
+          required: ['photo', 'outputName', 'output', 'layers'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(`Сохранено: ${value.outputName} · слоёв: ${value.layers}`),
+      },
+      async execute(args, exec) {
+        return service.saveEditor(exec.agent.id, args.folder, args.photo, {
+          variant: args.variant, target: args.target, layers: args.layers,
+        })
+      },
+    })
+
+    add({
+      name: 'read_frame_edit',
+      description: 'Прочитать состояние редактора кадра: какие слои (плашки, пометки, SVG) сохранены для копии или черновика, чтобы поправить их позже.',
+      parameters: {
+        folder: { type: 'string', required: true, description: 'Папка объекта' },
+        photo: { type: 'string', required: true, description: 'Имя кадра' },
+        variant: { type: 'string', description: 'Имя копии редактора; без него — черновик' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            photo: { type: 'string' },
+            source: { type: 'string' },
+            target: { type: 'string' },
+            layers: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            variants: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['photo', 'layers'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Кадр ${value.photo} · источник: ${value.source ?? 'оригинал'} · цель: ${value.target ?? 'черновик'} · слоёв: ${value.layers?.length ?? 0}`),
+      },
+      async execute(args, exec) {
+        return service.editorState(exec.agent.id, args.folder, args.photo, args.variant)
       },
     })
 }

@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-41'
+    const BUILD = 'ui-42'
 
     /**
      * Ловушка ошибок.
@@ -195,6 +195,32 @@ window.__ModuleLoader__.load({
         'text.inHub': 'в хабе',
         'text.source': 'модель',
         'text.objectFrame': 'кадр',
+        'editor.open': 'Редактор кадра',
+        'editor.title': 'Редактор кадра',
+        'editor.plate': 'Текстовая плашка',
+        'editor.draw': 'Пометки',
+        'editor.svg': 'SVG-инфографика',
+        'editor.text': 'Текст',
+        'editor.color': 'Цвет текста',
+        'editor.background': 'Цвет фона',
+        'editor.border': 'Цвет обводки',
+        'editor.borderWidth': 'Толщина обводки',
+        'editor.fontSize': 'Размер текста',
+        'editor.pen': 'Кисть',
+        'editor.rect': 'Выделить',
+        'editor.arrow': 'Стрелка',
+        'editor.svgHint': 'Вставьте SVG-код или загрузите файл',
+        'editor.addSvg': 'Добавить SVG',
+        'editor.save': 'Сохранить',
+        'editor.saveAs': 'Сохранить как новый',
+        'editor.cancel': 'Закрыть',
+        'editor.delete': 'Удалить слой',
+        'editor.empty': 'Нет слоёв. Добавьте плашку или пометку.',
+        'editor.loading': 'Открываю редактор…',
+        'editor.saved': 'Сохранено',
+        'editor.close': 'Закрыть редактор',
+        'chat.collapse': 'Свернуть чат',
+        'chat.expand': 'Развернуть чат',
       },
       en: {
         'type.label': 'Festral',
@@ -320,6 +346,32 @@ window.__ModuleLoader__.load({
         'text.inHub': 'in hub',
         'text.source': 'model',
         'text.objectFrame': 'frame',
+        'editor.open': 'Frame editor',
+        'editor.title': 'Frame editor',
+        'editor.plate': 'Text plate',
+        'editor.draw': 'Markup',
+        'editor.svg': 'SVG infographic',
+        'editor.text': 'Text',
+        'editor.color': 'Text color',
+        'editor.background': 'Background',
+        'editor.border': 'Border color',
+        'editor.borderWidth': 'Border width',
+        'editor.fontSize': 'Font size',
+        'editor.pen': 'Pen',
+        'editor.rect': 'Highlight',
+        'editor.arrow': 'Arrow',
+        'editor.svgHint': 'Paste SVG code or load a file',
+        'editor.addSvg': 'Add SVG',
+        'editor.save': 'Save',
+        'editor.saveAs': 'Save as new',
+        'editor.cancel': 'Close',
+        'editor.delete': 'Delete layer',
+        'editor.empty': 'No layers. Add a plate or markup.',
+        'editor.loading': 'Opening editor…',
+        'editor.saved': 'Saved',
+        'editor.close': 'Close editor',
+        'chat.collapse': 'Collapse chat',
+        'chat.expand': 'Expand chat',
       },
     }
 
@@ -365,6 +417,10 @@ window.__ModuleLoader__.load({
       map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14',
       search: 'M11 4a7 7 0 110 14 7 7 0 010-14zM16.5 16.5L21 21',
       text: 'M5 5h14M5 9h14M5 13h10M5 17h7',
+      pencil: 'M4 20h4l10-10-4-4L4 16v4zM14 6l4 4',
+      collapse: 'M8 4l8 8-8 8',
+      expand: 'M4 8h16M4 16h16',
+      brush: 'M4 20l4-1 9-9-3-3-9 9-1 4zM13 6l3 3 2-2-3-3-2 2z',
     }
 
     /**
@@ -1638,6 +1694,13 @@ window.__ModuleLoader__.load({
 .fs13 .versions button.active{background:#29423b;color:var(--mint)}
 .fs13 .versions img{width:32px;height:36px;border-radius:5px;object-fit:cover}
 .fs13 .desk{grid-column:1/-1;min-width:0;background:#202326;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.fs13 .desk.collapsed{padding:0;background:transparent;align-self:start}
+.fs13 .deskstrip{display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0}
+.fs13 .deskstrip .expanddesk,.fs13 .deskstrip .submit{min-height:34px;padding:6px 8px;font-size:12px}
+.fs13 .deskstrip .expanddesk{background:#202326}
+.fs13 .deskstrip .submit{background:var(--mint);color:#132d26;font-weight:600}
+@container fest (min-width:940px){.fs13 .layout.desk-collapsed{grid-template-columns:124px minmax(0,1fr) 54px}.fs13 .desk.collapsed{grid-column:3;justify-self:stretch}}
+@container fest (max-width:939px){.fs13 .desk.collapsed{grid-column:1/-1}.fs13 .deskstrip{flex-direction:row;justify-content:space-between;padding:2px 0}}
 .fs13 .tasks{display:flex;align-items:center;gap:6px;overflow-x:auto}
 .fs13 .tasks button{flex:none;background:#303438;color:#e3e6e8;font-size:12px}
 .fs13 .tasks button.on{background:#324a41;color:var(--mint)}
@@ -1676,6 +1739,9 @@ window.__ModuleLoader__.load({
 .fs13 .target{font-size:14px}
 .fs13 .frame{background:#101214}
 .fs13 .frame .compare26{position:absolute;right:12px;bottom:12px;z-index:2;width:38px;height:38px;padding:0;border-radius:10px;background:#101316db;color:white;box-shadow:0 2px 8px #0003}
+.fs13 .frame .edit26{position:absolute;right:58px;bottom:12px;z-index:2;width:38px;height:38px;padding:0;border-radius:10px;background:#101316db;color:white;box-shadow:0 2px 8px #0003}
+.fs13 .frame .edit26:hover{background:#34393e}
+.fs13 .frame .edit26:focus-visible{outline:2px solid white;outline-offset:2px}
 .fs13 .frame .compare26:hover{background:#34393e}
 .fs13 .frame .compare26[aria-checked=true]{background:var(--mint);color:#112d26}
 .fs13 .frame .compare26:focus-visible{outline:2px solid white;outline-offset:2px}
@@ -1686,11 +1752,12 @@ window.__ModuleLoader__.load({
     function sourceOf(photo){return photo?.sourceOriginal?null:(photo?.chosen??null)}
       function formatSource(current,name) {
         if(!name)return 'Оригинал'
-        const n = /-v(\d+)\.[^.]+$/i.exec(name)
-        const base=n?'v'+n[1]:'Без номера'
+        const n = /-(v|ред)(\d+)\.[^.]+$/i.exec(name)
+        const kind=n?n[1].toLowerCase():null
+        const base=n ? (kind==='ред'?'ред':'v')+n[2] : 'Без номера'
         const same=current?.variants.filter(v=>{
-          const match=/-v(\d+)\.[^.]+$/i.exec(v.name)
-          return match?.[1]===n?.[1]
+          const match=/-((v|ред)(\d+))\.[^.]+$/i.exec(v.name)
+          return match && n && match[2].toLowerCase()===kind && match[3]===n[2]
         })||[]
         return same.length>1 ? base+' · '+name.split('.').pop().toUpperCase() : base
       }
@@ -1778,6 +1845,396 @@ window.__ModuleLoader__.load({
                   `${Number(model.perShot).toFixed(2)} ₽`))))
           : null)
     }
+
+    /**
+     * Собрать SVG-слой правок в координатах предпросмотра.
+     *
+     * Те же правила, что у сервера в `overlaySvg`: слои хранятся в долях
+     * ширины кадра, поэтому предпросмотр и сохранённая копия совпадают.
+     */
+    function overlaySvg(layers, width, height) {
+      const num = (value, fallback) => { const n = Number(value); return Number.isFinite(n) ? n : fallback }
+      const esc = (value) => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+      const parts = []
+      for (const layer of Array.isArray(layers) ? layers : []) {
+        if (!layer || typeof layer !== 'object') continue
+        if (layer.type === 'plate') {
+          const x = num(layer.x, 0.1) * width
+          const y = num(layer.y, 0.1) * width
+          const w = Math.max(2, num(layer.w, 0.3) * width)
+          const h = Math.max(2, num(layer.h, 0.12) * width)
+          const fontSize = Math.max(1, num(layer.fontSize, 0.045) * width)
+          const bg = layer.background || '#000000'
+          const bgOpacity = Math.min(1, Math.max(0, num(layer.backgroundOpacity, 0.82)))
+          const border = layer.border || '#ffd700'
+          const borderWidth = Math.max(0, num(layer.borderWidth, 0.008) * width)
+          const radius = Math.max(0, num(layer.radius, 0.02) * width)
+          const pad = fontSize * 0.35
+          const lineHeight = fontSize * 1.22
+          const lines = String(layer.text ?? '').split(/\r?\n/u)
+          const blockHeight = lines.length * lineHeight
+          const firstBaseline = y + (h - blockHeight) / 2 + (lineHeight - fontSize) / 2 + fontSize * 0.82
+          parts.push(`<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${radius.toFixed(1)}" fill="${bg}" fill-opacity="${bgOpacity.toFixed(3)}"${borderWidth > 0 ? ` stroke="${border}" stroke-width="${borderWidth.toFixed(1)}"` : ''}/>`)
+          lines.forEach((line, index) => {
+            if (line === '') return
+            const inner = Math.max(w - pad * 2, 1)
+            const estimate = Math.max(1, line.length) * fontSize * 0.62
+            const fit = estimate > inner ? inner / estimate : 1
+            parts.push(`<text x="${(x + pad).toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${layer.color || '#ffffff'}">${esc(line)}</text>`)
+          })
+          parts.push('</g>')
+        } else if (layer.type === 'draw') {
+          const color = layer.color || '#ff3b30'
+          const strokeWidth = Math.max(0.5, num(layer.width, 0.006) * width)
+          const points = (Array.isArray(layer.points) ? layer.points : []).filter(p => Array.isArray(p) && p.length >= 2).map(p => [num(p[0], 0) * width, num(p[1], 0) * width])
+          if (layer.tool === 'rect' && points.length >= 2) {
+            const x1 = Math.min(points[0][0], points[1][0]), y1 = Math.min(points[0][1], points[1][1])
+            const x2 = Math.max(points[0][0], points[1][0]), y2 = Math.max(points[0][1], points[1][1])
+            parts.push(`<rect x="${x1.toFixed(1)}" y="${y1.toFixed(1)}" width="${Math.max(1, x2 - x1).toFixed(1)}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="none" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" rx="${(strokeWidth * 1.5).toFixed(1)}"/>`)
+          } else if (layer.tool === 'arrow' && points.length >= 2) {
+            const [x1, y1] = points[0]; const [x2, y2] = points[points.length - 1]
+            const angle = Math.atan2(y2 - y1, x2 - x1); const head = Math.max(strokeWidth * 4, 8)
+            const left = [x2 - head * Math.cos(angle - 0.5), y2 - head * Math.sin(angle - 0.5)]
+            const right = [x2 - head * Math.cos(angle + 0.5), y2 - head * Math.sin(angle + 0.5)]
+            parts.push(`<g><line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" stroke-linecap="round"/><polygon points="${x2.toFixed(1)},${y2.toFixed(1)} ${left[0].toFixed(1)},${left[1].toFixed(1)} ${right[0].toFixed(1)},${right[1].toFixed(1)}" fill="${color}"/></g>`)
+          } else if (points.length >= 2) {
+            parts.push(`<polyline points="${points.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="${strokeWidth.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)
+          }
+        } else if (layer.type === 'svg') {
+          const x = num(layer.x, 0.1) * width
+          const y = num(layer.y, 0.1) * width
+          const w = Math.max(1, num(layer.w, 0.3) * width)
+          const h = Math.max(1, num(layer.h, 0.2) * width)
+          const clean = String(layer.svg ?? '')
+          const open = /<svg\b([^>]*)>/iu.exec(clean)
+          if (open === null) {
+            parts.push(`<svg x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">${clean}</svg>`)
+          } else {
+            const attrs = open[1].replace(/\s(?:x|y|width|height)\s*=\s*"[^"]*"/giu, '')
+            parts.push(`<svg x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${attrs}>${clean.slice(open.index + open[0].length)}`)
+          }
+        }
+      }
+      return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`
+    }
+
+    /**
+     * Редактор кадра: плашка с текстом, пометки и SVG-инфографика.
+     *
+     * Слои хранятся в долях ширины кадра, поэтому масштаб предпросмотра не
+     * влияет на результат. Кнопка «Сохранить» пересобирает копию редактора,
+     * «Сохранить как новый» создаёт новую копию. Оригинал не перезаписывается.
+     */
+    function FrameEditor({ sessionId, folder, photo, variant, t, invoke, onClose, onSaved }) {
+      const [state, setState] = React.useState(undefined)
+      const [error, setError] = React.useState(undefined)
+      const [busy, setBusy] = React.useState(false)
+      const [layers, setLayers] = React.useState([])
+      const [selected, setSelected] = React.useState(undefined)
+      const [tool, setTool] = React.useState('select')
+      const [toolColor, setToolColor] = React.useState('#ff3b30')
+      const [toolWidth, setToolWidth] = React.useState(0.006)
+      const [svgCode, setSvgCode] = React.useState('')
+      const [source, setSource] = React.useState(null)
+      const [target, setTarget] = React.useState(null)
+      const [revision] = React.useState(0)
+      const area = React.useRef(null)
+      const drag = React.useRef(null)
+
+      React.useEffect(() => {
+        let live = true
+        invoke('editorState', { sessionId, folder, photo, variant })
+          .then(value => {
+            if (!live) return
+            setState(value)
+            setLayers(Array.isArray(value.layers) ? value.layers : [])
+            setSource(value.source ?? null)
+            setTarget(value.target ?? null)
+          })
+          .catch(failure => { if (live) setError(failure.message) })
+        return () => { live = false }
+      }, [invoke, sessionId, folder, photo, variant])
+
+      const sourceVersion = source === null ? 'original' : 'result'
+      const bg = usePhotoUrl(sessionId, folder, photo, sourceVersion, revision, source || undefined)
+      const [size, setSize] = React.useState({ w: 1, h: 1 })
+      const selectedLayer = layers.find(layer => layer.id === selected)
+
+      const update = (id, patch) => setLayers(previous => previous.map(layer => layer.id === id ? { ...layer, ...patch } : layer))
+      const remove = (id) => { setLayers(previous => previous.filter(layer => layer.id !== id)); if (selected === id) setSelected(undefined) }
+
+      const addPlate = () => {
+        const layer = {
+          id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          type: 'plate', text: 'Текст',
+          x: 0.08, y: 0.08, w: 0.42, h: 0.16,
+          fontSize: 0.05, color: '#ffffff', background: '#000000',
+          backgroundOpacity: 0.82, border: '#ffd700', borderWidth: 0.008, radius: 0.02,
+        }
+        setLayers(previous => [...previous, layer]); setSelected(layer.id); setTool('select')
+      }
+
+      const addSvg = () => {
+        const markup = svgCode.trim()
+        if (markup === '') return
+        const layer = {
+          id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          type: 'svg', svg: markup, x: 0.08, y: 0.08, w: 0.32, h: 0.24,
+        }
+        setLayers(previous => [...previous, layer]); setSelected(layer.id); setSvgCode(''); setTool('select')
+      }
+
+      const loadSvgFile = (event) => {
+        const file = event.target.files?.[0]
+        if (!file) return
+        const reader = new FileReader()
+        reader.onload = () => setSvgCode(String(reader.result ?? ''))
+        reader.readAsText(file)
+        event.target.value = ''
+      }
+
+      const point = (event) => {
+        const rect = area.current.getBoundingClientRect()
+        // Обе координаты — доли ШИРИНЫ кадра: так слои хранятся и на сервере,
+        // иначе на вытянутом кадре пометка уезжала бы по вертикали.
+        return [
+          Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+          Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.width)),
+        ]
+      }
+
+      const onDown = (event) => {
+        if (tool === 'select' || event.button !== 0) return
+        event.preventDefault(); event.stopPropagation()
+        const [x, y] = point(event)
+        const draw = {
+          id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          type: 'draw', tool, color: toolColor, width: toolWidth,
+          points: tool === 'pen' ? [[x, y]] : [[x, y], [x, y]],
+        }
+        setLayers(previous => [...previous, draw])
+        setSelected(draw.id)
+        drag.current = { id: draw.id, start: [x, y] }
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      }
+
+      const onMove = (event) => {
+        if (!drag.current) return
+        const [x, y] = point(event)
+        const { id, start } = drag.current
+        setLayers(previous => previous.map(layer => {
+          if (layer.id !== id) return layer
+          if (layer.tool === 'pen') return { ...layer, points: [...layer.points, [x, y]] }
+          return { ...layer, points: [start, [x, y]] }
+        }))
+      }
+
+      const onUp = () => {
+        drag.current = null
+        if (tool !== 'select') setTool('select')
+      }
+
+      const onLayerDown = (event, layer) => {
+        if (tool !== 'select') return
+        event.stopPropagation(); event.preventDefault()
+        setSelected(layer.id)
+        const rect = area.current.getBoundingClientRect()
+        const [x, y] = point(event)
+        drag.current = { id: layer.id, move: { x, y, lx: layer.x ?? 0, ly: layer.y ?? 0 } }
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+        event.currentTarget.onpointermove = (moveEvent) => {
+          const [px, py] = point(moveEvent)
+          const { lx, ly } = drag.current.move
+          update(layer.id, { x: Math.min(1, Math.max(0, lx + px - x)), y: Math.min(1, Math.max(0, ly + py - y)) })
+        }
+        event.currentTarget.onpointerup = (upEvent) => {
+          event.currentTarget.onpointermove = null
+          event.currentTarget.onpointerup = null
+          drag.current = null
+        }
+      }
+
+      const onHandleDown = (event, layer) => {
+        if (tool !== 'select') return
+        event.stopPropagation(); event.preventDefault()
+        const rect = area.current.getBoundingClientRect()
+        const startX = (event.clientX - rect.left) / rect.width
+        const startY = (event.clientY - rect.top) / rect.width
+        const startW = layer.w ?? 0.2
+        const startH = layer.h ?? 0.1
+        const node = event.currentTarget
+        node.setPointerCapture?.(event.pointerId)
+        node.onpointermove = (moveEvent) => {
+          const dx = (moveEvent.clientX - rect.left) / rect.width - startX
+          const dy = (moveEvent.clientY - rect.top) / rect.width - startY
+          update(layer.id, {
+            w: Math.min(1, Math.max(0.02, startW + dx)),
+            h: Math.min(1, Math.max(0.02, startH + dy)),
+          })
+        }
+        node.onpointerup = () => {
+          node.onpointermove = null
+          node.onpointerup = null
+        }
+      }
+
+      const save = async (mode) => {
+        if (busy) return
+        setBusy(true); setError(undefined)
+        try {
+          const result = await invoke('saveEditor', {
+            sessionId, folder, photo, variant: source,
+            target: mode === 'as' ? undefined : (target ?? undefined),
+            layers,
+          })
+          setTarget(result.outputName)
+          setState(previous => previous ? { ...previous, target: result.outputName } : previous)
+          if (typeof onSaved === 'function') onSaved(result)
+        } catch (failure) {
+          setError(failure.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      React.useEffect(() => {
+        if (state === undefined || busy) return
+        const timer = setTimeout(() => {
+          invoke('saveEditorDraft', { sessionId, folder, photo, source, target, layers }).catch(() => {})
+        }, 500)
+        return () => clearTimeout(timer)
+      }, [invoke, sessionId, folder, photo, source, target, layers, state, busy])
+
+      const overlay = React.useMemo(() => overlaySvg(layers, 1000, Math.max(1, Math.round(1000 * (size.h / Math.max(1, size.w)))), layers), [layers, size])
+
+      if (error !== undefined && state === undefined) {
+        return h('div', { style: { padding: 24, fontSize: 13, color: T.quiet } }, t('panel.error') + ': ' + error)
+      }
+      if (state === undefined) {
+        return h('div', { style: { padding: 24, fontSize: 13, color: T.quiet } }, t('editor.loading'))
+      }
+
+      const boxes = layers.filter(layer => layer.type === 'plate' || layer.type === 'svg').map(layer => h('div', {
+        key: layer.id,
+        className: 'edbox' + (selected === layer.id ? ' sel' : ''),
+        style: {
+          left: (layer.x * 100) + '%',
+          top: (layer.y * size.w / Math.max(1, size.h) * 100) + '%',
+          width: (layer.w * 100) + '%',
+          height: (layer.h * size.w / Math.max(1, size.h) * 100) + '%',
+        },
+        onPointerDown: e => onLayerDown(e, layer),
+        onClick: e => { e.stopPropagation(); setSelected(layer.id) },
+        }, selected === layer.id && h('span', { className: 'edhandle', onPointerDown: e => onHandleDown(e, layer) }, '✎')))
+
+      const stage = h('div', {
+        ref: area, className: 'edstage',
+        onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: onUp,
+      },
+      bg.url
+        ? h('img', { src: bg.url, alt: photo, onLoad: e => setSize({ w: e.target.naturalWidth, h: e.target.naturalHeight }), draggable: false })
+        : h('span', null, bg.failed ? t('panel.photoFailed') : t('panel.loading')),
+      h('img', { className: 'edoverlay', src: 'data:image/svg+xml;utf8,' + encodeURIComponent(overlay), alt: '' }),
+      boxes)
+
+      const tools = h('div', { className: 'edtools' },
+        h('input', { type: 'color', value: toolColor, onChange: e => setToolColor(e.target.value), title: 'Цвет пометки' }),
+        h('label', null, t('editor.borderWidth'), h('input', { type: 'range', min: 0.002, max: 0.03, step: 0.001, value: toolWidth, onChange: e => setToolWidth(Number(e.target.value)) })))
+
+      const platePanel = selectedLayer && selectedLayer.type === 'plate'
+        ? h('div', { className: 'edpanel' },
+            h('label', null, t('editor.text'), h('textarea', { rows: 3, value: selectedLayer.text, onChange: e => update(selectedLayer.id, { text: e.target.value }) })),
+            h('label', null, t('editor.color'), h('input', { type: 'color', value: selectedLayer.color, onChange: e => update(selectedLayer.id, { color: e.target.value }) })),
+            h('label', null, t('editor.background'), h('input', { type: 'color', value: selectedLayer.background, onChange: e => update(selectedLayer.id, { background: e.target.value }) })),
+            h('label', null, t('editor.border'), h('input', { type: 'color', value: selectedLayer.border, onChange: e => update(selectedLayer.id, { border: e.target.value }) })),
+            h('label', null, t('editor.borderWidth'), h('input', { type: 'range', min: 0, max: 0.04, step: 0.002, value: selectedLayer.borderWidth, onChange: e => update(selectedLayer.id, { borderWidth: Number(e.target.value) }) })),
+            h('label', null, t('editor.fontSize'), h('input', { type: 'range', min: 0.02, max: 0.12, step: 0.005, value: selectedLayer.fontSize, onChange: e => update(selectedLayer.id, { fontSize: Number(e.target.value) }) })),
+            h('div', { className: 'edrow' },
+              h('label', null, 'Ширина', h('input', { type: 'range', min: 0.05, max: 0.9, step: 0.02, value: selectedLayer.w, onChange: e => update(selectedLayer.id, { w: Number(e.target.value) }) })),
+              h('label', null, 'Высота', h('input', { type: 'range', min: 0.04, max: 0.6, step: 0.02, value: selectedLayer.h, onChange: e => update(selectedLayer.id, { h: Number(e.target.value) }) }))),
+            h('button', { type: 'button', className: 'eddanger', onClick: () => remove(selectedLayer.id) }, t('editor.delete')))
+        : null
+
+      const svgPanel = h('div', { className: 'edpanel' },
+        h('label', null, t('editor.svg'), h('textarea', { rows: 3, value: svgCode, placeholder: t('editor.svgHint'), onChange: e => setSvgCode(e.target.value) })),
+        h('div', { className: 'edrow' },
+          h('button', { type: 'button', disabled: busy || svgCode.trim() === '', onClick: addSvg }, t('editor.addSvg')),
+          h('label', { className: 'edfile' }, 'Файл', h('input', { type: 'file', accept: '.svg,image/svg+xml', onChange: loadSvgFile }))))
+
+      const layerList = h('div', { className: 'edlayers' },
+        layers.length === 0
+          ? h('div', { className: 'tempty' }, t('editor.empty'))
+          : layers.map(layer => h('button', {
+              key: layer.id, type: 'button',
+              className: selected === layer.id ? 'sel' : '',
+              onClick: () => setSelected(layer.id),
+            }, layer.type === 'plate' ? 'Текст: ' + String(layer.text).slice(0, 24) : layer.type === 'svg' ? 'SVG' : 'Пометка: ' + layer.tool)),
+        error !== undefined && h('div', { role: 'alert', className: 'ederr' }, error))
+
+      const head = h('div', { className: 'edhead' },
+        h('button', { type: 'button', onClick: onClose, className: 'edclose', 'aria-label': t('editor.close') }, h(Icon, { name: 'close', size: 16 })),
+        h('strong', null, t('editor.title') + ' · ' + (photo || '')),
+        h('span', { className: 'edmeta' }, target ? 'копия: ' + target : 'новый кадр'),
+        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: addPlate }, h(Icon, { name: 'plus', size: 14 }), t('editor.plate')),
+        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'pen' ? 'select' : 'pen'), 'aria-pressed': tool === 'pen' }, h(Icon, { name: 'brush', size: 14 }), t('editor.pen')),
+        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'rect' ? 'select' : 'rect'), 'aria-pressed': tool === 'rect' }, h(Icon, { name: 'emptyBox', size: 14 }), t('editor.rect')),
+        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'arrow' ? 'select' : 'arrow'), 'aria-pressed': tool === 'arrow' }, h(Icon, { name: 'moveRight', size: 14 }), t('editor.arrow')))
+
+      const foot = h('div', { className: 'edfoot' },
+        h('span', { className: 'ednote' }, target ? 'Правки сохраняются в копию ' + target : 'Сохранение создаст копию; оригинал не трогается'),
+        h('button', { type: 'button', disabled: busy, onClick: onClose }, t('editor.cancel')),
+        h('button', { type: 'button', disabled: busy || layers.length === 0, onClick: () => save('save') }, busy ? t('panel.sending') : t('editor.save')),
+        h('button', { type: 'button', disabled: busy || layers.length === 0, onClick: () => save('as'), className: 'edprimary' }, t('editor.saveAs')))
+
+      return h('div', { className: 'veil17', style: { position: 'fixed' }, onKeyDown: e => { if (e.key === 'Escape' && !busy) onClose() } },
+        h('div', {
+          role: 'dialog', 'aria-modal': true, 'aria-label': t('editor.title'),
+          className: 'fs13',
+          style: { width: 'min(1120px,96vw)', height: 'min(760px,92vh)', display: 'flex', flexDirection: 'column', background: '#17191b', borderRadius: 16, overflow: 'hidden', position: 'relative' },
+        },
+        h('style', null, styles13 + look17 + lookEditor),
+        head,
+        h('div', { className: 'edbody' },
+          h('div', { className: 'edcanvas' }, stage),
+          h('aside', { className: 'edside' }, tools, platePanel, svgPanel, layerList)),
+        foot))
+    }
+
+    const lookEditor = `
+    .fs13 .edhead{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2a2f33;flex-wrap:wrap}
+    .fs13 .edhead strong{font-size:14px;flex:none}
+    .fs13 .edmeta{flex:1;min-width:80px;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .edclose{width:28px;height:28px;padding:0}
+    .fs13 .edadd{font-size:12px;padding:5px 8px;background:#25292c}
+    .fs13 .edadd[aria-pressed=true]{color:var(--mint);background:#233b33}
+    .fs13 .edbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,28%,300px);gap:12px;padding:12px;overflow:hidden}
+    .fs13 .edcanvas{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;background:#0d0f11;border-radius:12px;overflow:hidden}
+    .fs13 .edstage{position:relative;max-width:100%;max-height:100%;line-height:0;touch-action:none;user-select:none}
+    .fs13 .edstage>img:first-child{max-width:100%;max-height:72vh;display:block;pointer-events:none}
+    .fs13 .edoverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+    .fs13 .edbox{position:absolute;border:1px dashed transparent;cursor:move;touch-action:none}
+    .fs13 .edbox:hover{border-color:#ffffff66}
+    .fs13 .edbox.sel{border-color:var(--mint);border-style:solid}
+    .fs13 .edhandle{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;display:grid;place-items:center;background:var(--mint);color:#10271e;border-radius:50%;font-size:12px;line-height:1;cursor:nwse-resize}
+    .fs13 .edside{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
+    .fs13 .edtools,.fs13 .edpanel{display:flex;flex-direction:column;gap:8px;padding:10px;background:#1e2123;border-radius:10px}
+    .fs13 .edpanel label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted)}
+    .fs13 .edpanel textarea{background:#141719;border-radius:8px;padding:6px;min-height:54px}
+    .fs13 .edrow{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+    .fs13 .edrow label{flex:1;min-width:72px}
+    .fs13 .edrow button{font-size:12px;padding:5px 8px;background:#25292c}
+    .fs13 .edfile{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+    .fs13 .edlayers{display:flex;flex-direction:column;gap:5px}
+    .fs13 .edlayers button{justify-content:flex-start;font-size:12px;background:#1e2123}
+    .fs13 .edlayers button.sel{background:#29423b;color:var(--mint)}
+    .fs13 .eddanger{background:#4a2626;color:#ffb4ac;font-size:12px}
+    .fs13 .ederr{color:#ffb4ac;font-size:12px}
+    .fs13 .edfoot{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid #2a2f33;flex-wrap:wrap}
+    .fs13 .ednote{flex:1;min-width:120px;color:var(--muted);font-size:12px}
+    .fs13 .edfoot button{font-size:12px;padding:6px 12px;background:#25292c}
+    .fs13 .edfoot .edprimary{background:var(--mint);color:#132d26;font-weight:600}
+    @container fest (max-width:720px){.fs13 .edbody{grid-template-columns:1fr;grid-template-rows:minmax(160px,1fr) auto}.fs13 .edside{max-height:40%}}
+    `
 
     /** Окно правки быстрых действий. */
     function ActionsEditor({ actions, t, onSave, onClose }) {
@@ -1937,6 +2394,8 @@ window.__ModuleLoader__.load({
       const [ocrBusy, setOcrBusy] = React.useState(false)
       const [ocrError, setOcrError] = React.useState(undefined)
       const [textOpenFor, setTextOpenFor] = React.useState(undefined)
+      const [editorOpen, setEditorOpen] = React.useState(false)
+      const [deskOpen, setDeskOpen] = React.useState(true)
       // Своя ошибка экрана: загрузка и открытие папки сообщают сюда, а не
       // всплывают в консоль, которую человек не видит.
       const [error, setError] = React.useState(undefined)
@@ -1956,19 +2415,19 @@ window.__ModuleLoader__.load({
       const [compare,setCompare]=React.useState(false)
       // Отмеченные кадры образуют отдельную очередь даже при одной галочке.
       const batch = checked.size > 0
-      const queue=batch?ordered.filter(p=>checked.has(p.name)):current?[current]:[]
+      const queue=batch?ordered.filter(p=>checked.has(p.name)):[]
       const targets=queue.map(p=>p.name)
       const sources=queue.map(p=>({photo:p.name,base:sourceOf(p)?'result':'original',sourceName:sourceOf(p)||p.name}))
       const base=version
       const input=big
       const tag=name=>formatSource(current,name)
       const sourceLabel=sourceName?tag(sourceName):'Оригинал'
-      const locked=!targets.length||(batch?checked.size!==targets.length:!input.url||input.failed)
+      const locked=!batch||!targets.length||checked.size!==targets.length
       const ids=current?.id
       const field=React.useRef(null)
       const label = batch ? 'Отправить × '+targets.length : 'Отправить'
       const needsTask=!task.trim()
-      const buttonText=busy?'В работе…':!targets.length?'Выберите кадр':locked?(batch?'Проверьте отметки':input.failed?'Фото недоступно':'Загрузка…'):needsTask?'Задать правку':label
+      const buttonText=busy?'В работе…':!targets.length?'Отметьте кадры':locked?'Проверьте отметки':needsTask?'Задать правку':label
       const compact = {fontSize:12, padding:'6px 10px',borderRadius:8}
       const control = (text, click, active=false) => h('button',{type:'button', disabled:busy, onClick:click,
         style:ghost({...compact,background:active?T.text:T.surface,color:active?T.surface:T.text})},text)
@@ -2090,6 +2549,8 @@ window.__ModuleLoader__.load({
       const frame=h('div',{className:'frame'},
         !current?t('panel.noPhotos'):big.failed?'Не удалось открыть фото':!big.url?t('panel.loading'):
           h(React.Fragment,null,h('img',{src:big.url,alt:'Фото '+current.id}),
+            current&&h('button',{className:'edit26',type:'button','aria-label':t('editor.open'),title:t('editor.open'),onClick:()=>setEditorOpen(true)},
+              h(Icon,{name:'pencil',size:18})),
             sourceName&&h('button',{className:'compare26',type:'button',role:'switch','aria-checked':comparing,
               'aria-label':'Сравнить с оригиналом',title:'Сравнить с оригиналом',onClick:()=>setCompare(value=>!value)},
               h('svg',{width:22,height:22,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round','aria-hidden':true},
@@ -2112,7 +2573,7 @@ window.__ModuleLoader__.load({
             bin==='list'?trash.map(p=>h('p',{key:JSON.stringify([p.name,p.variant]),className:'binrow'},h(BinPreview,{sessionId,folder,p,revision,enabled:detail.trashPreview}),h('span',{title:p.variant},'Кадр '+p.id+(p.variant?' · '+formatSource(null,p.variant)+' · '+p.variant.split('.').pop().toUpperCase():'')),h('button',{disabled:busy,onClick:()=>p.variant?moveVariant(p,p.variant,true):movePhoto(p,true)},'Восстановить'))):
             h(React.Fragment,null,h('p',null,'Оригинал и все версии переместятся в корзину объекта. Файлы останутся на диске.'),
               h('button',{className:'danger17',disabled:busy,onClick:()=>movePhoto(bin,false)},'В корзину')))),
-        h('div',{className:'layout',inert:bin?'':undefined},
+        h('div',{className:'layout'+(deskOpen?'':' desk-collapsed'),inert:bin?'':undefined},
           h('div',{className:'top line spread'},
             h(IconButton,{name:'back',label:t('panel.back'),onClick:onBack}),
             h('div',{className:'identity grow line'},
@@ -2139,8 +2600,14 @@ window.__ModuleLoader__.load({
                 key:name||'original',sessionId,folder,photo:current,revision,name,busy,
                 caption:name?tag(name):'Оригинал',picked:name===sourceName,
                 remove:()=>moveVariant(current,name),pick:()=>chooseVariant(name)})))),
-          h('section',{className:'desk'},
+          h('section',{className:'desk'+(deskOpen?'':' collapsed')},
+            !deskOpen
+              ? h('div',{className:'deskstrip'},
+                  h('button',{type:'button',className:'expanddesk',title:t('chat.expand'),'aria-label':t('chat.expand'),onClick:()=>setDeskOpen(true)},h(Icon,{name:'collapse',size:16})),
+                  h('button',{type:'button',className:'submit',title:buttonText,disabled:busy||locked,onClick:needsTask?()=>{setDeskOpen(true);field.current?.focus()}:send},busy?'…':(targets.length?t('panel.send')+' · '+targets.length:t('panel.send'))))
+              : h(React.Fragment,null,
             h('div',{className:'line spread',role:'status'},
+              h('button',{type:'button',className:'collapsedesk',title:t('chat.collapse'),'aria-label':t('chat.collapse'),onClick:()=>setDeskOpen(false)},h(Icon,{name:'expand',size:16})),
               batch?h('div',{className:'target'},'В обработку · '+targets.length):
                 current?h('div',{className:'grow'},
                   h('div',{className:'target'},ids+' · '+sourceLabel),
@@ -2185,7 +2652,10 @@ window.__ModuleLoader__.load({
             report&&h('div',{role:'status'},'Готово '+ (report.done?.length??0) +' из '+report.count+' · '+Number(report.total||0).toFixed(2)+' ₽',
               (report.failed||[]).map((item,i)=>h('div',{key:i,role:'alert'},item.photo+' '+item.message))),
           )),
-        editingActions&&h(ActionsEditor,{actions,t,onSave:saveActions,onClose:()=>setEditingActions(false)}))
+        editingActions&&h(ActionsEditor,{actions,t,onSave:saveActions,onClose:()=>setEditingActions(false)}),
+        editorOpen&&current&&h(FrameEditor,{sessionId,folder,photo:current.name,variant:sourceName||null,t,invoke,
+          onClose:()=>setEditorOpen(false),
+          onSaved:async()=>{await load();setRevision(x=>x+1)}})))
     }
 
     /** Экран объекта с загрузкой. */

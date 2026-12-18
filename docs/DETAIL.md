@@ -82,6 +82,18 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 по результату открывает объект на нужном кадре или хаб. Кадры в корзине и
 файлы, которых больше нет в хабе, в поиске не показываются.
 
+**Редактор кадра (сборка `ui-42`).** `FrameEditor` открывается иконкой карандаша
+внизу справа у крупного кадра. Слои: `plate` (текст, цвета текста/фона/обводки,
+толщина обводки, размер, положение, ширина/высота), `draw` (`pen`/`rect`/`arrow`),
+`svg` (код или файл). Координаты слоёв — в долях ширины кадра. Слои
+перетаскиваются мышью и тянутся за ручку. Хранилище — `правки.json` рядом с
+карточкой: `id кадра → { черновик, варианты }`; копии редактора — файлы
+`id-название-редN.png`. `saveEditorDraft` пишет черновик, `saveEditor` собирает
+PNG из исходника (оригинал или выбранный вариант) и сохраняет слои; `editorState`
+возвращает их при открытии копии. Задание справа сворачивается кнопкой
+«Свернуть чат» в узкую полоску с кнопкой отправки; отправка требует отмеченных
+кадров.
+
 **Экран узла (`HubNode`).** `iframe.nodeframe` грузит
 `https://syndicate.su/lYoXUbKl2` как есть: это база живого опыта и её
 интерфейс, а не пересказ. Узел встроен в `lookPanel`: при ширине панели от
@@ -196,6 +208,10 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 раз в 15 с, а при скрытой вкладке (`visibilitychange`, `pagehide`,
 `beforeunload`) и когда коробка панели перестаёт пересекаться с экраном
 (`IntersectionObserver`) — снимает снимок.
+Редактор: `editorState` (`editorState`), `saveEditorDraft` (`saveEditorDraft`),
+`saveEditor` (`saveEditor`) — маршруты панели; инструменты `edit_frame` и
+`read_frame_edit`. Сохранение идёт копией и не перезаписывает оригинал и чужие
+варианты.
 
 ## Инструменты агента
 
@@ -203,7 +219,8 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 `apply_watermark`, `list_models`, `object_status`, `read_method`,
 `note_lesson`, `hub_photos`, `sort_hub`, `move_hub_photos`, `map_objects`,
 `set_object_coords`, `set_object_address`, `recognize_text`,
-`recognize_hub_text`, `search_texts`, `panel_state`. Полная методика разбора хаба —
+`recognize_hub_text`, `search_texts`, `panel_state`, `edit_frame`,
+`read_frame_edit`. Полная методика разбора хаба —
 в навыке `festral-hub` (`skills/festral-hub/SKILL.md`) и в
 `docs/МЕТОДИКА-ХАБА.md`.
 
