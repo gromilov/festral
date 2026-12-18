@@ -187,6 +187,15 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 распознавания пишется в карточку отдельным счётчиком `счёт.распознавание`,
 чтобы не искажать цену принятого кадра, и строкой
 `распознавание_текста` в `журнал.jsonl`.
+Присутствие: `reportPresence` (маршрут `reportPresence`) — пульс клиента
+с текущим экраном, объектом, кадром и отметками; пишет
+`.фестрал/присутствие.json` атомарно, а при `hidden: true` удаляет файл.
+`panelState` (маршрут `panelState`, инструмент `panel_state`) читает снимок
+и отдаёт `present: false`, если файла нет, окно скрыто или пульсу больше
+45 с. Клиент шлёт пульс при смене экрана/кадра/отметок, подтверждает свежесть
+раз в 15 с, а при скрытой вкладке (`visibilitychange`, `pagehide`,
+`beforeunload`) и когда коробка панели перестаёт пересекаться с экраном
+(`IntersectionObserver`) — снимает снимок.
 
 ## Инструменты агента
 
@@ -194,7 +203,7 @@ OSM-вид — Leaflet 1.9.4 в `iframe srcdoc` с тайлами `tile.openstre
 `apply_watermark`, `list_models`, `object_status`, `read_method`,
 `note_lesson`, `hub_photos`, `sort_hub`, `move_hub_photos`, `map_objects`,
 `set_object_coords`, `set_object_address`, `recognize_text`,
-`recognize_hub_text`, `search_texts`. Полная методика разбора хаба —
+`recognize_hub_text`, `search_texts`, `panel_state`. Полная методика разбора хаба —
 в навыке `festral-hub` (`skills/festral-hub/SKILL.md`) и в
 `docs/МЕТОДИКА-ХАБА.md`.
 

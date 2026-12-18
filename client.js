@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-40'
+    const BUILD = 'ui-41'
 
     /**
      * Ловушка ошибок.
@@ -775,7 +775,7 @@ window.__ModuleLoader__.load({
      * место сортировки, а не объект. Кадры выбираются отметками и уходят в
      * выбранный объект (или в новый), переносясь из хаба.
      */
-    function HubScreen({ initialPhoto, sessionId, t, invoke, onBack, onNode, onMap }) {
+    function HubScreen({ initialPhoto, sessionId, t, invoke, onBack, onNode, onMap, onPresence }) {
       const [state, setState] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [opened, setOpened] = React.useState(initialPhoto)
@@ -817,6 +817,21 @@ window.__ModuleLoader__.load({
       const selected = [...checked].map(name => state?.photos.find(photo => photo.name === name)).filter(Boolean)
 
       const count = selected.length
+
+      // Пульс панели: что человек видит и что отметил. Агент читает его
+      // через `panel_state`; файл живёт рядом с привязкой и удаляется,
+      // когда вкладка скрыта.
+      React.useEffect(() => {
+        if (typeof onPresence !== 'function' || state === undefined) return
+        onPresence({
+          screen: 'hub', kind: 'hub',
+          folder: 'Хаб',
+          photo: current ? (current.id || current.name) : null,
+          photos: state.photos.map(photo => photo.id || photo.name),
+          checked: selected.map(photo => photo.id || photo.name),
+          query: '',
+        })
+      }, [onPresence, state, current, checked])
       const all = count > 0 && count === state?.photos.length
       const ids = selected.map(p=>p.id||p.name).join(', ')
       const newObject = creating || state?.objects.length === 0
@@ -1133,7 +1148,7 @@ window.__ModuleLoader__.load({
         + '&z=' + zoom + '&pt=' + points
     }
 
-    function MapScreen({ sessionId, t, invoke, onBack, onOpenObject }) {
+    function MapScreen({ sessionId, t, invoke, onBack, onOpenObject, onPresence }) {
       const [state, setState] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [view, setView] = React.useState('osm')
@@ -1217,6 +1232,15 @@ window.__ModuleLoader__.load({
 
       const markers = state?.markers ?? []
       const missing = state?.missing ?? []
+
+      // Пульс панели: какой экран открыт. Карту агент видит по флагу `map`.
+      React.useEffect(() => {
+        if (typeof onPresence !== 'function') return
+        onPresence({
+          screen: 'map', kind: 'map',
+          folder: selected ?? null, photo: null, photos: [], checked: [], query: '',
+        })
+      }, [onPresence, selected])
 
       const srcDoc = React.useMemo(() => {
         if (assets === undefined) return ''
@@ -1373,7 +1397,7 @@ window.__ModuleLoader__.load({
       .fs13.texts{padding:10px 12px}
     }
     `
-    function TextSearchScreen({ sessionId, t, invoke, onBack, onOpenObject }) {
+    function TextSearchScreen({ sessionId, t, invoke, onBack, onOpenObject, onPresence }) {
       const [query, setQuery] = React.useState('')
       const [shown, setShown] = React.useState('')
       const [result, setResult] = React.useState(undefined)
@@ -1385,6 +1409,15 @@ window.__ModuleLoader__.load({
         alive.current = true
         return () => { alive.current = false }
       }, [])
+
+      // Пульс панели: экран поиска и последний запрос.
+      React.useEffect(() => {
+        if (typeof onPresence !== 'function') return
+        onPresence({
+          screen: 'search', kind: 'search',
+          folder: null, photo: null, photos: [], checked: [], query: shown,
+        })
+      }, [onPresence, shown])
 
       const search = async (value) => {
         const clean = String(value ?? '').trim()
@@ -1880,7 +1913,7 @@ window.__ModuleLoader__.load({
       ['Сделать пустым и убранным','Убрать вещи'],['Больше света','Свет'],['Выровнять перспективу','Перспектива'],
       ['Освободить столешницу','Столешница'],['Убрать вещи с пола','Пол'],['Освободить полки','Полки'],['Убрать флаконы и полотенца','Флаконы и полотенца']
     ])
-    function ObjectBody({ initialPhoto, detail, sessionId, folder, t, invoke, onBack, load, model, setModel, setError: setTopError }) {
+    function ObjectBody({ initialPhoto, detail, sessionId, folder, t, invoke, onBack, load, model, setModel, setError: setTopError, onPresence }) {
       // В старой службе choose принимает только имя результата.
       // Указание base:original при отправке поддерживают обе версии.
       const [originals,setOriginals]=React.useState(()=>new Set())
@@ -2042,6 +2075,18 @@ window.__ModuleLoader__.load({
       const [pos,setPos]=React.useState(48)
       const comparing=compare&&version==='result'
       const before=usePhotoUrl(sessionId,folder,comparing?selected:'','original',revision)
+      // Пульс панели: открытый объект, текущий кадр и отметки.
+      const checkedIds = ordered.filter(p => checked.has(p.name)).map(p => p.id || p.name)
+      React.useEffect(() => {
+        if (typeof onPresence !== 'function') return
+        onPresence({
+          screen: 'object', kind: 'object',
+          folder,
+          photo: current ? (current.id || current.name) : null,
+          photos: ordered.map(p => p.id || p.name),
+          checked: checkedIds,
+        })
+      }, [onPresence, folder, current, ordered, checked])
       const frame=h('div',{className:'frame'},
         !current?t('panel.noPhotos'):big.failed?'Не удалось открыть фото':!big.url?t('panel.loading'):
           h(React.Fragment,null,h('img',{src:big.url,alt:'Фото '+current.id}),
@@ -2148,7 +2193,7 @@ window.__ModuleLoader__.load({
       const {url}=usePhotoUrl(sessionId,folder,enabled?p.name:'','trash',revision,p.variant)
       return url?h('img',{src:url,alt:''}):null
     }
-    function ObjectScreen({ initialPhoto, sessionId, folder, t, invoke, onBack }) {
+    function ObjectScreen({ initialPhoto, sessionId, folder, t, invoke, onBack, onPresence }) {
       const [detail, setDetail] = React.useState(undefined)
       const [error, setError] = React.useState(undefined)
       const [model, setModel] = React.useState(undefined)
@@ -2187,7 +2232,7 @@ window.__ModuleLoader__.load({
       return h(ObjectBody, {
         key: folder,
         initialPhoto, detail, sessionId, folder, t, invoke, onBack, load,
-        model, setModel: pickModel, setError,
+        model, setModel: pickModel, setError, onPresence,
       })
     }
 
@@ -2270,8 +2315,33 @@ window.__ModuleLoader__.load({
         root === undefined ? null : h('div', { style: { fontSize: 11, color: T.faint } }, root))
     }
 
+    /**
+     * Обёртка вкладки: следит, видна ли панель на экране.
+     *
+     * Если человек свернул правую панель или закрыл вкладку, компонент может
+     * остаться смонтированным. Наблюдатель по пересечению с экраном снимает
+     * снимок присутствия, чтобы агент не принимал старые отметки за текущие.
+     */
+    function FestralPanel(props) {
+      const rootRef = React.useRef(null)
+      const { sessionId, call: invoke } = props
+      React.useEffect(() => {
+        const el = rootRef.current
+        if (typeof IntersectionObserver === 'undefined' || el === null) return
+        const hide = () => { invoke('reportPresence', { sessionId, hidden: true }).catch(() => {}) }
+        const observer = new IntersectionObserver(([entry]) => {
+          if (!entry.isIntersecting) { hide(); return }
+          window.dispatchEvent(new Event('festral:panel-visible'))
+        })
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [invoke, sessionId])
+      return h('div', { ref: rootRef, style: { height: '100%', minHeight: 0 } },
+        h(FestralPanelBody, props))
+    }
+
     /** Тело вкладки: список объектов или один объект. */
-﻿    function FestralPanel({ sessionId, t, call: invoke }) {
+    function FestralPanelBody({ sessionId, t, call: invoke }) {
       const [state, setState] = React.useState({ phase: 'loading' })
       const [opened, setOpened] = React.useState(undefined)
       const [hub, setHub] = React.useState(false)
@@ -2283,6 +2353,54 @@ window.__ModuleLoader__.load({
       const [address, setAddress] = React.useState('')
       const [error, setError] = React.useState(undefined)
       const alive = React.useRef(true)
+      const presence = React.useRef(undefined)
+
+      // Пульс панели: снимок уходит на Host при каждой смене экрана/кадра/
+      // отметок, раз в 15 с подтверждает свежесть, а при скрытой вкладке и
+      // при закрытии удаляется — агент читает `panel_state` и видит только
+      // то, что человек реально смотрит сейчас.
+      const sendPresence = React.useCallback((state) => {
+        presence.current = state
+        // Скрыт документ или нет видимости самого окна (окно приложения
+        // свёрнуто/за другим окном) — снимок снимаем, а не только не пишем.
+        if (typeof document !== 'undefined' && document.hidden) return
+        invoke('reportPresence', { sessionId, ...state }).catch(() => {})
+      }, [invoke, sessionId])
+      const onPresence = React.useCallback((patch) => {
+        sendPresence({ ...patch, node })
+      }, [sendPresence, node])
+
+      React.useEffect(() => {
+        const hide = () => { invoke('reportPresence', { sessionId, hidden: true }).catch(() => {}) }
+        const again = () => {
+          if (presence.current !== undefined && !document.hidden) {
+            invoke('reportPresence', { sessionId, ...presence.current }).catch(() => {})
+          }
+        }
+        const onVisibility = () => {
+          if (document.hidden) { hide(); return }
+          again()
+        }
+        // Фокус/размытие окна: приложение может быть видно, но не в фокусе —
+        // это не скрытая вкладка. Учитываем только document.hidden.
+        const tick = () => {
+          if (document.hidden || presence.current === undefined) return
+          invoke('reportPresence', { sessionId, ...presence.current }).catch(() => {})
+        }
+        document.addEventListener('visibilitychange', onVisibility)
+        window.addEventListener('pagehide', hide)
+        window.addEventListener('beforeunload', hide)
+        window.addEventListener('festral:panel-visible', again)
+        const timer = setInterval(tick, 15000)
+        return () => {
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisibility)
+          window.removeEventListener('pagehide', hide)
+          window.removeEventListener('beforeunload', hide)
+          window.removeEventListener('festral:panel-visible', again)
+          hide()
+        }
+      }, [invoke, sessionId])
 
       const load = React.useCallback(async () => {
         try {
@@ -2312,6 +2430,17 @@ window.__ModuleLoader__.load({
         load()
         return () => { alive.current = false }
       }, [load])
+
+      // Экран списка: когда не открыт ни объект, ни хаб, ни карта, ни поиск.
+      React.useEffect(() => {
+        if (state.phase !== 'ready' || !state.value.bound) return
+        if (mapOpen || searchOpen || hub || opened !== undefined) return
+        onPresence({
+          screen: 'list', kind: 'list', folder: null, photo: null,
+          photos: state.value.objects.map(item => item.folder),
+          checked: [], query: '',
+        })
+      }, [onPresence, state, mapOpen, searchOpen, hub, opened])
 
       if (state.phase === 'loading') {
         return h('div', { style: { padding: 24, fontSize: 13, color: T.quiet } }, t('panel.loading'))
@@ -2415,7 +2544,7 @@ window.__ModuleLoader__.load({
 
       if (mapOpen) {
         return withNode(h(MapScreen, {
-          sessionId, t, invoke,
+          sessionId, t, invoke, onPresence,
           onBack: () => { setMapOpen(false); load() },
           onOpenObject: folder => {
             setMapOpen(false); setHub(false); setOpened({ folder }); load()
@@ -2424,7 +2553,7 @@ window.__ModuleLoader__.load({
       }
       if (searchOpen) {
         return withNode(h(TextSearchScreen, {
-          sessionId, t, invoke,
+          sessionId, t, invoke, onPresence,
           onBack: () => setSearchOpen(false),
           onOpenObject: (folder, photo) => {
             setSearchOpen(false)
@@ -2439,7 +2568,7 @@ window.__ModuleLoader__.load({
       }
       if (hub) {
         return withNode(h(HubScreen, {
-          sessionId, t, invoke, initialPhoto:hub.photo,
+          sessionId, t, invoke, initialPhoto:hub.photo, onPresence,
           onBack: () => { setHub(false); load() },
           onNode: () => setNode(true),
           onMap: () => setMapOpen(true),
@@ -2447,7 +2576,7 @@ window.__ModuleLoader__.load({
       }
       if (opened !== undefined) {
         return withNode(h(ObjectScreen, {
-          sessionId, folder:opened.folder, t, invoke, initialPhoto:opened.photo,
+          sessionId, folder:opened.folder, t, invoke, initialPhoto:opened.photo, onPresence,
           onBack: () => { setOpened(undefined); load() },
         }))
       }

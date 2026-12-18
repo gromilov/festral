@@ -26,6 +26,10 @@ const HUB_DIR = 'Хаб'
 const TEXTS_FILE = 'тексты.json'
 /** Тексты кадров хаба лежат рядом с привязкой, а не в папке хаба. */
 const HUB_TEXTS_FILE = 'тексты-хаба.json'
+/** Снимок того, что человек видит в панели сейчас (пишет клиент, читает агент). */
+const PRESENCE_FILE = 'присутствие.json'
+/** Через сколько секунд без пульса снимок панели считается устаревшим. */
+const PRESENCE_STALE_MS = 45000
 /** Промпт распознавания текста на кадре. Только текст, без описаний. */
 const OCR_PROMPT = [
   'Ты — OCR для фотографий домов. Внимательно рассмотри всё изображение,',
@@ -2969,6 +2973,96 @@ export class FestralService {
     return join(root, BIND_DIR, 'методика.md')
   }
 
+  /** Путь к снимку присутствия панели (живёт рядом с привязкой). */
+  presencePath(root) {
+    return join(root, BIND_DIR, PRESENCE_FILE)
+  }
+
+  /**
+   * Снимок того, что человек видит в панели: экран, объект, кадр, отметки.
+   *
+   * Пишет только клиент по своему пульсу; агент читает. Файл — состояние
+   * присутствия, а не данные: при скрытой вкладке клиент его удаляет, а без
+   * пульса дольше PRESENCE_STALE_MS снимок считается устаревшим.
+   * @param sessionId - сессия (нужна, чтобы проверить привязку рабочей области).
+   * @returns снимок или `{ present: false }`.
+   */
+  async panelState(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const file = this.presencePath(root)
+    try {
+      const parsed = JSON.parse(await readFile(file, 'utf8'))
+      const at = typeof parsed?.['обновлено'] === 'string' ? Date.parse(parsed['обновлено']) : 0
+      const ageMs = at > 0 ? Date.now() - at : Number.POSITIVE_INFINITY
+      if (parsed?.['скрыта'] === true || ageMs > PRESENCE_STALE_MS) {
+        return { present: false, stale: at > 0 ? Math.round(ageMs / 1000) : null }
+      }
+      const value = {
+        present: true,
+        screen: parsed['экран'] ?? 'list',
+        kind: parsed['вид'] ?? 'object',
+        photos: Array.isArray(parsed['фото']) ? parsed['фото'] : [],
+        checked: Array.isArray(parsed['отмечено']) ? parsed['отмечено'] : [],
+        node: parsed['узел'] === true,
+        map: parsed['карта'] === true,
+        search: parsed['поиск'] === true,
+        query: parsed['запрос'] ?? '',
+        hidden: false,
+        ageMs: Math.max(0, Math.round(ageMs)),
+      }
+      // null не проходит схему инструмента: необязательные поля просто не
+      // отдаём, а не отдаём пустыми.
+      if (typeof parsed['объект'] === 'string') value.folder = parsed['объект']
+      if (typeof parsed['кадр'] === 'string') value.photo = parsed['кадр']
+      if (typeof parsed['запрос'] === 'string' && parsed['запрос'] !== '') value.query = parsed['запрос']
+      if (typeof parsed['обновлено'] === 'string') value.updatedAt = parsed['обновлено']
+      return value
+    } catch (error) {
+      if (error.code === 'ENOENT') return { present: false, stale: null }
+      return { present: false, stale: null, error: error.message }
+    }
+  }
+
+  /**
+   * Записать пульс панели. Клиент зовёт при смене экрана, кадра и отметок.
+   *
+   * Если окно скрыто, `hidden: true` — снимок удаляется, чтобы агент не
+   * читал устаревший набор отметок.
+   * @param sessionId - сессия.
+   * @param state - `{ screen, kind, folder, photo, photos, checked, hidden, ... }`.
+   * @returns `{ present, hidden }`.
+   */
+  async reportPresence(sessionId, state) {
+    const root = this.workspaceOf(sessionId)
+    const file = this.presencePath(root)
+    const hidden = state?.hidden === true
+    if (hidden) {
+      await rm(file, { force: true })
+      return { present: false, hidden: true }
+    }
+    const dir = join(root, BIND_DIR)
+    await mkdir(dir, { recursive: true })
+    const payload = {
+      'обновлено': new Date().toISOString(),
+      'скрыта': false,
+      'экран': String(state?.screen ?? 'list'),
+      'вид': String(state?.kind ?? 'object'),
+      'объект': typeof state?.folder === 'string' && state.folder !== '' ? state.folder : null,
+      'кадр': typeof state?.photo === 'string' && state.photo !== '' ? state.photo : null,
+      'фото': Array.isArray(state?.photos) ? state.photos.filter(item => typeof item === 'string').slice(0, 500) : [],
+      'отмечено': Array.isArray(state?.checked) ? state.checked.filter(item => typeof item === 'string').slice(0, 500) : [],
+      'узел': state?.node === true,
+      'карта': state?.map === true,
+      'поиск': state?.search === true,
+      'запрос': typeof state?.query === 'string' ? state.query.slice(0, 200) : '',
+    }
+    // Атомарная запись: два пульса могут прийти одновременно.
+    const tmp = file + '.' + randomUUID() + '.tmp'
+    await writeFile(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+    await rename(tmp, file)
+    return { present: true, hidden: false }
+  }
+
   /**
    * Дописать наблюдение в личную методику.
    *
@@ -3431,6 +3525,10 @@ async function dispatch(service, request, signal) {
       return service.objectTexts(request.sessionId, request.folder)
     case 'searchTexts':
       return service.searchTexts(request.sessionId, request.query)
+    case 'panelState':
+      return service.panelState(request.sessionId)
+    case 'reportPresence':
+      return service.reportPresence(request.sessionId, request)
     case 'object':
       return service.objectDetail(request.sessionId, request.folder)
     case 'create':
@@ -4190,6 +4288,50 @@ function registerTools(ctx, service) {
       },
       async execute(args, exec) {
         return service.searchTexts(exec.agent.id, args.query)
+      },
+    })
+
+    add({
+      name: 'panel_state',
+      description: 'Что человек видит в панели Фестрала сейчас: экран (список, объект, хаб, карта, поиск), открытый объект, текущий кадр и отмеченные кадры. Снимок пишет клиент; если окно скрыто или пульс устарел — present: false. Состояние→подсказка, а не приказ.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            present: { type: 'boolean' },
+            screen: { type: 'string' },
+            kind: { type: 'string' },
+            folder: { type: 'string' },
+            photo: { type: 'string' },
+            photos: { type: 'array', items: { type: 'string' } },
+            checked: { type: 'array', items: { type: 'string' } },
+            node: { type: 'boolean' },
+            map: { type: 'boolean' },
+            search: { type: 'boolean' },
+            query: { type: 'string' },
+            hidden: { type: 'boolean' },
+            updatedAt: { type: 'string' },
+            ageMs: { type: 'number' },
+          },
+          required: ['present'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(value.present
+          ? `Экран: ${value.screen}` +
+            (value.folder ? ` · объект: ${value.folder}` : '') +
+            (value.photo ? ` · кадр: ${value.photo}` : '') +
+            (value.checked?.length ? ` · отмечено (${value.checked.length}): ${value.checked.join(', ')}` : ' · отмеченных нет') +
+            (value.node ? ' · узел открыт' : '') +
+            (value.map ? ' · карта открыта' : '') +
+            (value.search ? ` · поиск${value.query ? ': «' + value.query + '»' : ''}` : '') +
+            `\nОбновлено ${value.ageMs} мс назад` +
+            (value.photos?.length ? ` · кадров на экране: ${value.photos.length} (${value.photos.join(', ')})` : '')
+          : 'Панель скрыта или пульс устарел — человек сейчас не работает с Фестралом' +
+            (value.stale == null ? '' : ` (последний снимок ${value.stale} с назад)`)),
+      },
+      async execute(_args, exec) {
+        return service.panelState(exec.agent.id)
       },
     })
 }
