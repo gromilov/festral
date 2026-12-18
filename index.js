@@ -166,13 +166,16 @@ function overlaySvg(layers, width, height) {
       const lines = String(layer.text ?? '').split(/\r?\n/u)
       const blockHeight = lines.length * lineHeight
       const firstBaseline = y + (h - blockHeight) / 2 + (lineHeight - fontSize) / 2 + fontSize * 0.82
+      const align = ['left', 'center', 'right'].includes(layer.align) ? layer.align : 'left'
+      const anchorX = align === 'center' ? x + w / 2 : align === 'right' ? x + w - pad : x + pad
+      const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start'
       parts.push(`<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${radius.toFixed(1)}" fill="${background}" fill-opacity="${backgroundOpacity.toFixed(3)}"${borderWidth > 0 ? ` stroke="${border}" stroke-width="${borderWidth.toFixed(1)}"` : ''}/>`)
       lines.forEach((line, index) => {
         if (line === '') return
         const inner = Math.max(w - pad * 2, 1)
         const estimate = Math.max(1, line.length) * fontSize * 0.62
         const fit = estimate > inner ? inner / estimate : 1
-        parts.push(`<text x="${(x + pad).toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${color}">${xmlEscape(line)}</text>`)
+        parts.push(`<text x="${anchorX.toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" text-anchor="${anchor}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${color}">${xmlEscape(line)}</text>`)
       })
       parts.push('</g>')
     } else if (layer.type === 'draw') {
@@ -225,6 +228,7 @@ function cleanEditorLayers(layers) {
         x: layerNumber(raw.x, 0.1), y: layerNumber(raw.y, 0.1),
         w: Math.max(0.005, layerNumber(raw.w, 0.3)), h: Math.max(0.005, layerNumber(raw.h, 0.1)),
         fontSize: Math.max(0.003, layerNumber(raw.fontSize, 0.045)),
+        align: ['left', 'center', 'right'].includes(raw.align) ? raw.align : 'left',
         color: layerColor(raw.color, '#ffffff'),
         background: layerColor(raw.background, '#000000'),
         backgroundOpacity: Math.min(1, Math.max(0, layerNumber(raw.backgroundOpacity, 0.82))),
@@ -4744,7 +4748,7 @@ function registerTools(ctx, service) {
         target: { type: 'string', description: 'Имя копии редактора для пересохранения; без него — новая копия' },
         layers: {
           type: 'array', required: true,
-          description: 'Слои: {type:"plate",text,x,y,w,h,fontSize,color,background,border,borderWidth} | {type:"draw",tool:"pen|rect|arrow",points,color,width} | {type:"svg",svg,x,y,w,h}; координаты в долях ширины кадра',
+          description: 'Слои: {type:"plate",text,x,y,w,h,fontSize,align:"left|center|right",color,background,border,borderWidth,radius} | {type:"draw",tool:"pen|rect|arrow",points,color,width} | {type:"svg",svg,x,y,w,h}; координаты в долях ширины кадра',
         },
       },
       output: {

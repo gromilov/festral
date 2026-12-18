@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Browser-половина «Фестрала».
  *
  * Экран объекта повторяет привычный мессенджер: слева крупный кадр, справа
@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-44'
+    const BUILD = 'ui-45'
 
     /**
      * Ловушка ошибок.
@@ -225,6 +225,10 @@ window.__ModuleLoader__.load({
         'editor.toolWidth': 'Толщина линии',
         'editor.svgOpen': 'SVG',
         'editor.svgCode': 'Код SVG',
+        'editor.align': 'Выравнивание',
+        'editor.alignLeft': 'По левому краю',
+        'editor.alignCenter': 'По центру',
+        'editor.alignRight': 'По правому краю',
         'editor.loading': 'Открываю редактор…',
         'editor.saved': 'Сохранено',
         'editor.close': 'Закрыть редактор',
@@ -385,6 +389,10 @@ window.__ModuleLoader__.load({
         'editor.toolWidth': 'Stroke width',
         'editor.svgOpen': 'SVG',
         'editor.svgCode': 'SVG code',
+        'editor.align': 'Alignment',
+        'editor.alignLeft': 'Align left',
+        'editor.alignCenter': 'Center',
+        'editor.alignRight': 'Align right',
         'editor.loading': 'Opening editor…',
         'editor.saved': 'Saved',
         'editor.close': 'Close editor',
@@ -411,36 +419,62 @@ window.__ModuleLoader__.load({
      * расползалась. Цвет берётся из `currentColor`, поэтому иконка сама гаснет
      * и подсвечивается вместе со своей кнопкой.
      */
+    /**
+     * Иконки — lucide (lucide-static, ISC). Свои пути не рисуем, пока иконка есть в пакете.
+     */
     const ICONS = {
-      back: 'M15 18l-6-6 6-6',
-      upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
-      folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
-      refresh: 'M20 12a8 8 0 11-2.34-5.66M20 4v5h-5',
-      close: 'M18 6L6 18M6 6l12 12',
-      selectAll:'M4 16H2V2h14v2M6 6h16v16H6zM10 14l3 3 5-6',
-      folderPlus:'M3 19V5h7l2 3h9v11zM12 11v5m-2.5-2.5h5',
-      moveRight:'M3 12h17m-6-6 6 6-6 6',
-      emptyBox:'M5 4h14q1 0 1 1v14q0 1-1 1H5q-1 0-1-1V5q0-1 1-1Z',
-      check: 'M20 6L9 17l-5-5',
-      plus: 'M12 5v14M5 12h14',
-      send: 'M12 20V4M6 10l6-6 6 6',
-      chevronUp: 'M18 15l-6-6-6 6',
-      chevronDown: 'M6 9l6 6 6-6',
-      edit: 'M4 20h4l10-10-4-4L4 16v4zM14 6l4 4',
-      trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
-      original: 'M4 5h16v14H4zM9 12l2 2 4-4',
-      result: 'M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6',
-      sparkle: 'M12 3v6M12 15v6M3 12h6M15 12h6',
-      image: 'M4 5h16v14H4zM4 15l4-4 3 3 3-3 6 6',
-      map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6zM9 4v14M15 6v14',
-      search: 'M11 4a7 7 0 110 14 7 7 0 010-14zM16.5 16.5L21 21',
-      text: 'M5 5h14M5 9h14M5 13h10M5 17h7',
-      pencil: 'M4 20h4l10-10-4-4L4 16v4zM14 6l4 4',
-      collapse: 'M8 4l8 8-8 8',
-      expand: 'M4 8h16M4 16h16',
-      brush: 'M4 20l4-1 9-9-3-3-9 9-1 4zM13 6l3 3 2-2-3-3-2 2z',
-      cursor: 'M5 3l6.5 16 2.4-6.3L20 10.5 5 3z',
-      layers: 'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5',
+      back: `<path d="m15 18-6-6 6-6" />`,
+      upload: `<path d="M12 3v12" /><path d="m17 8-5-5-5 5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />`,
+      folder: `<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />`,
+      refresh: `<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />`,
+      close: `<path d="M18 6 6 18" /><path d="m6 6 12 12" />`,
+      selectAll: `<path d="M13 5h8" /><path d="M13 12h8" /><path d="M13 19h8" /><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" />`,
+      folderPlus: `<path d="M12 10v6" /><path d="M9 13h6" /><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />`,
+      moveRight: `<path d="M5 12h14" /><path d="m12 5 7 7-7 7" />`,
+      emptyBox: `<rect width="18" height="18" x="3" y="3" rx="2" />`,
+      check: `<path d="M20 6 9 17l-5-5" />`,
+      plus: `<path d="M5 12h14" /><path d="M12 5v14" />`,
+      send: `<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" /><path d="M20.7 3.3 9.34 14.66" />`,
+      chevronUp: `<path d="m18 15-6-6-6 6" />`,
+      chevronDown: `<path d="m6 9 6 6 6-6" />`,
+      edit: `<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />`,
+      trash: `<path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />`,
+      original: `<rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />`,
+      result: `<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" />`,
+      sparkle: `<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" />`,
+      image: `<rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />`,
+      map: `<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" /><path d="M15 5.764v15" /><path d="M9 3.236v15" />`,
+      search: `<path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" />`,
+      text: `<path d="M12 4v16" /><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /><path d="M9 20h6" />`,
+      pencil: `<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />`,
+      collapse: `<path d="m9 18 6-6-6-6" />`,
+      expand: `<path d="m15 18-6-6 6-6" />`,
+      brush: `<path d="m11 10 3 3" /><path d="M6.5 21A3.5 3.5 0 1 0 3 17.5a2.62 2.62 0 0 1-.708 1.792A1 1 0 0 0 3 21z" /><path d="M9.969 17.031 21.378 5.624a1 1 0 0 0-3.002-3.002L6.967 14.031" />`,
+      cursor: `<path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z" />`,
+      layers: `<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />`,
+      alignLeft: `<path d="M21 5H3" /><path d="M15 12H3" /><path d="M17 19H3" />`,
+      alignCenter: `<path d="M21 5H3" /><path d="M17 12H7" /><path d="M19 19H5" />`,
+      alignRight: `<path d="M21 5H3" /><path d="M21 12H9" /><path d="M21 19H7" />`,
+      handle: `<path d="M19 13v6h-6" /><path d="M5 11V5h6" /><path d="m5 5 14 14" />`,
+      scanFace: `<path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><path d="M9 9h.01" /><path d="M15 9h.01" />`,
+      compare: `<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" />`,
+      money: `<rect width="20" height="12" x="2" y="6" rx="2" /><circle cx="12" cy="12" r="2" /><path d="M6 12h.01M18 12h.01" />`,
+      checkSquare: `<rect width="18" height="18" x="3" y="3" rx="2" /><path d="m16 9-5.5 5.5L8 12" />`,
+      square: `<rect width="18" height="18" x="3" y="3" rx="2" />`,
+      wallet: `<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />`,
+      moveHorizontal: `<path d="m18 8 4 4-4 4" /><path d="M2 12h20" /><path d="m6 8-4 4 4 4" />`,
+      gallery: `<path d="M2 3v18" /><rect width="12" height="18" x="6" y="3" rx="2" /><path d="M22 3v18" />`,
+      layers2: `<path d="M13 13.74a2 2 0 0 1-2 0L2.5 8.87a1 1 0 0 1 0-1.74L11 2.26a2 2 0 0 1 2 0l8.5 4.87a1 1 0 0 1 0 1.74z" /><path d="m20 14.285 1.5.845a1 1 0 0 1 0 1.74L13 21.74a2 2 0 0 1-2 0l-8.5-4.87a1 1 0 0 1 0-1.74l1.5-.845" />`,
+      sparkles: `<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" />`,
+      wand: `<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72" /><path d="m14 7 3 3" /><path d="M5 6v4" /><path d="M19 14v4" /><path d="M10 2v2" /><path d="M7 8H3" /><path d="M21 16h-4" /><path d="M11 3H9" />`,
+      scan: `<path d="M3 7V5a2 2 0 0 1 2-2h2" /><path d="M17 3h2a2 2 0 0 1 2 2v2" /><path d="M21 17v2a2 2 0 0 1-2 2h-2" /><path d="M7 21H5a2 2 0 0 1-2-2v-2" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><path d="M9 9h.01" /><path d="M15 9h.01" />`,
+      creditCard: `<rect width="20" height="14" x="2" y="5" rx="2" /><line x1="2" x2="22" y1="10" y2="10" /><path d="M6 14h2" />`,
+      splitSquare: `<path d="M12 2v20" /><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3" /><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3" />`,
+      columns2: `<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" />`,
+      chevronRight: `<path d="m9 18 6-6-6-6" />`,
+      moveDiagonal: `<path d="M19 13v6h-6" /><path d="M5 11V5h6" /><path d="m5 5 14 14" />`,
+      aperture: `<circle cx="12" cy="12" r="10" /><path d="m14.31 8 5.74 9.94" /><path d="M9.69 8h11.48" /><path d="m7.38 12 5.74-9.94" /><path d="M9.69 16 3.95 6.06" /><path d="M14.31 16H2.83" /><path d="m16.62 12-5.74 9.94" />`,
+      camera: `<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" /><circle cx="12" cy="13" r="3" />`,
     }
 
     /**
@@ -449,15 +483,16 @@ window.__ModuleLoader__.load({
      * @returns элемент svg.
      */
     function Icon({ name, size = 14, style }) {
-      const path = ICONS[name]
-      if (path === undefined) return null
+      const markup = ICONS[name]
+      if (markup === undefined) return null
       return h('svg', {
         width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.75,
+        stroke: 'currentColor', strokeWidth: 2,
         strokeLinecap: 'round', strokeLinejoin: 'round',
         'aria-hidden': true, focusable: false,
         style: { display: 'block', flex: 'none', ...style },
-      }, h('path', { d: path }))
+        dangerouslySetInnerHTML: { __html: markup },
+      })
     }
 
     /**
@@ -613,8 +648,7 @@ window.__ModuleLoader__.load({
           className: 'tick', title: checked ? 'Снять отметку ' + photo.id : 'Отметить кадр ' + photo.id,
           'aria-label': (checked ? 'Снять отметку ' : 'Отметить кадр ') + photo.id,
           'aria-pressed': checked, onClick: () => onToggle(photo.name),
-        }, checked ? '✓' : h('svg', { width: 16, height: 16, viewBox: '0 0 16 16' },
-          h('rect', { x: 2, y: 2, width: 12, height: 12, rx: 3, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5 }))))
+        }, checked ? h(Icon, { name: 'check', size: 15 }) : h(Icon, { name: 'emptyBox', size: 16 })))
     }
 
     const lookFace = `
@@ -1137,7 +1171,7 @@ window.__ModuleLoader__.load({
     .leaflet-container a.leaflet-popup-close-button{color:#a9afb4}
     .leaflet-control-attribution{background:rgba(23,25,27,.78)!important;color:#a9afb4!important}
     .leaflet-control-attribution a{color:#cfe9e0!important}
-    .leaflet-bar a{background:#202326;color:#e3e6e8;border-color:#303539}
+    .leaflet-bar a{background:#202326;color:#e3e6e8}
     .leaflet-bar a:hover{background:#2b3033}
     `
     const MAP_BOOT = `
@@ -1790,7 +1824,7 @@ window.__ModuleLoader__.load({
         h('button',{className:'photo',disabled:busy,title:'Кадр '+photo.id+' · '+caption,'aria-label':'Кадр '+photo.id,'aria-current':selected,onClick:()=>onSelect(photo.name)},
           url?h('img',{className:'thumb',src:url,alt:'Кадр '+photo.id}):h('span',{className:'thumb'}),
           h('span',{className:'foot'},photo.id,h('span',{className:'source19'},caption))),
-        h('button',{className:'tick',disabled:busy,title,'aria-label':title,'aria-pressed':checked,onClick:()=>onToggle(photo.name)},checked?'✓':h('svg',{width:16,height:16,viewBox:'0 0 16 16'},h('rect',{x:2,y:2,width:12,height:12,rx:3,fill:'none',stroke:'currentColor',strokeWidth:1.5}))))
+        h('button',{className:'tick',disabled:busy,title,'aria-label':title,'aria-pressed':checked,onClick:()=>onToggle(photo.name)},h(Icon,{name:checked?'check':'emptyBox',size:15})))
     }
 
     function SourceTile({sessionId,folder,photo,revision,name,caption,picked,pick,busy,remove}) {
@@ -1798,7 +1832,7 @@ window.__ModuleLoader__.load({
       const title='В обработку · '+caption
       return h('div',{className:'slot22'},h('button',{className:'tile18',title,'aria-label':title,'aria-pressed':picked,disabled:busy,onClick:pick},
         h('span',{className:'preview18'},url&&h('img',{src:url,alt:''})),
-        h('span',{className:'pick18'},picked?'✓ '+caption:caption)),
+        h('span',{className:'pick18'},picked?h(React.Fragment,null,h(Icon,{name:'check',size:12}),' '+caption):caption)),
         name&&h('button',{type:'button',className:'remove22',disabled:busy,title:'Удалить версию '+caption,'aria-label':'Удалить версию '+caption,onClick:remove},h(Icon,{name:'close',size:14})))
     }
 
@@ -1894,13 +1928,16 @@ window.__ModuleLoader__.load({
           const lines = String(layer.text ?? '').split(/\r?\n/u)
           const blockHeight = lines.length * lineHeight
           const firstBaseline = y + (h - blockHeight) / 2 + (lineHeight - fontSize) / 2 + fontSize * 0.82
+          const align = ['left', 'center', 'right'].includes(layer.align) ? layer.align : 'left'
+          const anchorX = align === 'center' ? x + w / 2 : align === 'right' ? x + w - pad : x + pad
+          const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start'
           parts.push(`<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${radius.toFixed(1)}" fill="${bg}" fill-opacity="${bgOpacity.toFixed(3)}"${borderWidth > 0 ? ` stroke="${border}" stroke-width="${borderWidth.toFixed(1)}"` : ''}/>`)
           lines.forEach((line, index) => {
             if (line === '') return
             const inner = Math.max(w - pad * 2, 1)
             const estimate = Math.max(1, line.length) * fontSize * 0.62
             const fit = estimate > inner ? inner / estimate : 1
-            parts.push(`<text x="${(x + pad).toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${layer.color || '#ffffff'}">${esc(line)}</text>`)
+            parts.push(`<text x="${anchorX.toFixed(1)}" y="${(firstBaseline + index * lineHeight).toFixed(1)}" text-anchor="${anchor}" font-family="Segoe UI, Arial, sans-serif" font-size="${(fontSize * fit).toFixed(2)}" font-weight="600" fill="${layer.color || '#ffffff'}">${esc(line)}</text>`)
           })
           parts.push('</g>')
         } else if (layer.type === 'draw') {
@@ -2161,7 +2198,7 @@ window.__ModuleLoader__.load({
         },
         onPointerDown: e => onLayerDown(e, layer),
         onClick: e => { e.stopPropagation(); setSelected(layer.id) },
-        }, selected === layer.id && h('span', { className: 'edhandle', onPointerDown: e => onHandleDown(e, layer) }, '✎')))
+        }, selected === layer.id && h('span', { className: 'edhandle', onPointerDown: e => onHandleDown(e, layer) }, h(Icon, { name: 'moveDiagonal', size: 14 }))))
 
       const stage = h('div', {
         ref: area, className: 'edstage',
@@ -2193,6 +2230,12 @@ window.__ModuleLoader__.load({
       const platePanel = selectedLayer && selectedLayer.type === 'plate'
         ? h('div', { className: 'edpanel' },
             h('label', { className: 'edwide' }, h('span', null, t('editor.text')), h('textarea', { rows: 3, value: selectedLayer.text, onChange: e => update(selectedLayer.id, { text: e.target.value }) })),
+            h('div', { className: 'edalign' },
+              h('span', { className: 'edalignlabel' }, t('editor.align')),
+              h('div', { className: 'edalignrow' },
+                [['left', 'alignLeft', t('editor.alignLeft')], ['center', 'alignCenter', t('editor.alignCenter')], ['right', 'alignRight', t('editor.alignRight')]].map(([value, icon, label]) =>
+                  h('button', { key: value, type: 'button', className: 'edalignbtn', 'aria-pressed': (selectedLayer.align ?? 'left') === value, title: label, 'aria-label': label,
+                    onClick: () => update(selectedLayer.id, { align: value }) }, h(Icon, { name: icon, size: 15 }))))),
             h('div', { className: 'edgrid' },
               colorField(t('editor.color'), selectedLayer.color, v => update(selectedLayer.id, { color: v })),
               colorField(t('editor.background'), selectedLayer.background, v => update(selectedLayer.id, { background: v })),
@@ -2264,30 +2307,29 @@ window.__ModuleLoader__.load({
 
 
     const lookEditor = `
-    .fs13 .edwin{color:#f2f4f5;background:#141618!important;box-shadow:0 32px 90px #000b,0 0 0 1px #ffffff12}
+    .fs13 .edwin{color:#f2f4f5;background:#141618!important;box-shadow:0 32px 90px #000b}
     .fs13 .edwin button{min-height:30px;border-radius:8px}
     .fs13 .edwin button:hover:not(:disabled){background:#ffffff14}
     .fs13 .edwin button[aria-pressed=true]{color:#0f2a21!important;background:var(--mint)!important}
     .fs13 .edwin button:focus-visible,.fs13 .edwin input:focus-visible,.fs13 .edwin textarea:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
-    .fs13 .edhead{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #ffffff10;flex-wrap:nowrap;background:#181b1d;min-height:58px}
+    .fs13 .edhead{display:flex;align-items:center;gap:12px;padding:12px 16px;flex-wrap:nowrap;background:#1b1f21;min-height:58px}
     .fs13 .edhead .edclose{width:32px;height:32px;padding:0;background:#ffffff0d;color:#f2f4f5}
     .fs13 .edtitle{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
     .fs13 .edtitle strong{font-size:14px;font-weight:600;letter-spacing:-.2px;line-height:1.25}
     .fs13 .edtitle span{font-size:11px;color:#8f969b;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
     .fs13 .edmeta{flex:none;max-width:30%;text-align:right;color:#8f969b;font-size:11px;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .fs13 .edadd{flex:none;font-size:12px;font-weight:600;padding:7px 12px;background:#2a2f32;color:#f2f4f5;border:1px solid #ffffff14}
+    .fs13 .edadd{flex:none;font-size:12px;font-weight:600;padding:7px 12px;background:#2a2f32;color:#f2f4f5}
     .fs13 .edbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:0;padding:0;overflow:hidden}
     .fs13 .edcanvas{min-width:0;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:radial-gradient(120% 120% at 50% 0%,#1d2023 0%,#101214 70%);overflow:hidden;padding:18px}
     .fs13 .edstage{position:relative;max-width:100%;max-height:100%;line-height:0;touch-action:none;user-select:none;box-shadow:0 10px 40px #0009;border-radius:2px}
     .fs13 .edstage>img:first-child{width:100%;height:100%;display:block;pointer-events:none}
     .fs13 .edoverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-    .fs13 .edbox{position:absolute;border:1px dashed transparent;cursor:move;touch-action:none}
-    .fs13 .edbox:hover{border-color:#ffffff5c}
-    .fs13 .edbox.sel{border-color:var(--mint);border-style:solid;box-shadow:0 0 0 1px #a4e7cd55}
+    .fs13 .edbox{position:absolute;cursor:move;touch-action:none}
+    .fs13 .edbox.sel{background:#a4e7cd14}
     .fs13 .edhandle{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;display:grid;place-items:center;background:var(--mint);color:#10271e;border-radius:50%;font-size:12px;line-height:1;cursor:nwse-resize;box-shadow:0 2px 8px #0008}
-    .fs13 .edside{display:flex;flex-direction:column;overflow:auto;min-height:0;border-left:1px solid #ffffff10;background:#181b1d}
+    .fs13 .edside{display:flex;flex-direction:column;overflow:auto;min-height:0;background:#181b1d}
     .fs13 .edsection{padding:14px 14px 4px;display:flex;flex-direction:column;gap:9px}
-    .fs13 .edsection+.edsection{border-top:1px solid #ffffff0d;margin-top:10px;padding-top:14px}
+    .fs13 .edsection+.edsection{margin-top:10px;padding-top:14px;box-shadow:0 -10px 0 -9px #1b1f21}
     .fs13 .edlabel{font-size:10px;font-weight:600;letter-spacing:1.1px;text-transform:uppercase;color:#8f969b}
     .fs13 .edtools,.fs13 .edpanel{display:flex;flex-direction:column;gap:9px}
     .fs13 .edtoolrow{display:flex;gap:4px;padding:3px;background:#101214;border-radius:10px}
@@ -2298,22 +2340,34 @@ window.__ModuleLoader__.load({
     .fs13 .edgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
     .fs13 .edgrid label,.fs13 .edwide{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:11px;color:#8f969b}
     .fs13 .edcol{display:flex;flex-direction:column;gap:4px;min-width:0}
-    .fs13 .edcolor{display:flex;align-items:center;gap:7px;background:#101214;border:1px solid #ffffff10;border-radius:8px;padding:4px 7px}
+    .fs13 .edcolor{display:flex;align-items:center;gap:7px;background:#101214;border-radius:8px;padding:4px 7px}
     .fs13 .edcolor input[type=color]{width:22px;height:22px;padding:0;border:0;border-radius:5px;background:none;cursor:pointer}
     .fs13 .edcolor code{font-size:10.5px;color:#a9b0b4;font-family:'Cascadia Mono','Consolas',monospace}
-    .fs13 .edpanel textarea{width:100%;background:#101214;border:1px solid #ffffff10;border-radius:8px;padding:8px 9px;min-height:64px;color:#f2f4f5;font:12px/1.45 inherit;resize:vertical}
+    .fs13 .edpanel textarea{width:100%;background:#101214;border:0;border-radius:8px;padding:8px 9px;min-height:64px;color:#f2f4f5;font:12px/1.45 inherit;resize:vertical}
     .fs13 .edslider{display:flex;align-items:center;gap:9px}
     .fs13 .edslider input[type=range]{flex:1;accent-color:var(--mint)}
     .fs13 .edslider output{flex:none;min-width:30px;text-align:right;font-size:10.5px;color:#a9b0b4;font-family:'Cascadia Mono','Consolas',monospace}
-    .fs13 .edpanel input[type=range]{accent-color:var(--mint);width:100%}
-    .fs13 .edadd2{font-size:12px;padding:6px 11px;background:#2a2f32;border:1px solid #ffffff14}
+    .fs13 .edpanel input[type=range],.fs13 .edtools input[type=range],.fs13 .frame input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;accent-color:var(--mint)}
+    .fs13 .edwin input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#2c3236}
+    .fs13 .edwin input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--mint);box-shadow:0 1px 4px #0008;transition:transform .12s ease}
+    .fs13 .edwin input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.15)}
+    .fs13 .edwin input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#2c3236}
+    .fs13 .edwin input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--mint);box-shadow:0 1px 4px #0008}
+    .fs13 .edwin input[type=color]{-webkit-appearance:none;appearance:none;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;cursor:pointer}
+    .fs13 .edwin input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+    .fs13 .edwin input[type=color]::-webkit-color-swatch{border:0;border-radius:6px}
+    .fs13 .edwin input[type=color]::-moz-color-swatch{border:0;border-radius:6px}
+    .fs13 .frame input[type=range]{position:absolute;left:0;right:0;bottom:8px;margin:0 auto;width:60%;height:18px}
+    .fs13 .frame input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#ffffff55}
+    .fs13 .frame input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008}
+    .fs13 .edadd2{font-size:12px;padding:6px 11px;background:#2a2f32}
     .fs13 .edfile{font-size:11px;color:#8f969b;display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
     .fs13 .edfile input[type=file]{font-size:11px;color:#a9b0b4}
     .fs13 .edlayers{display:flex;flex-direction:column;gap:3px}
-    .fs13 .edempty{padding:14px;text-align:center;border:1px dashed #ffffff1a;border-radius:10px;color:#8f969b;font-size:12px}
-    .fs13 .edlayer{display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 6px 5px 9px;border-radius:8px;cursor:pointer;color:#dfe3e5;border:1px solid transparent}
+    .fs13 .edempty{padding:14px;text-align:center;border-radius:10px;background:#ffffff08;color:#8f969b;font-size:12px}
+    .fs13 .edlayer{display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 6px 5px 9px;border-radius:8px;cursor:pointer;color:#dfe3e5}
     .fs13 .edlayer:hover{background:#ffffff0c}
-    .fs13 .edlayer.sel{background:#1e3a32;border-color:#a4e7cd55;color:var(--mint)}
+    .fs13 .edlayer.sel{background:#1e3a32;color:var(--mint)}
     .fs13 .edlicon{display:grid;place-items:center;width:22px;height:22px;flex:none;border-radius:6px;background:#ffffff0d;color:#b9bfc3}
     .fs13 .edlayer.sel .edlicon{background:#a4e7cd22;color:var(--mint)}
     .fs13 .edlname{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2322,13 +2376,18 @@ window.__ModuleLoader__.load({
     .fs13 .eddanger{display:flex;align-items:center;justify-content:center;gap:7px;background:#3a2324;color:#ffb4ac;font-size:12px;padding:7px 12px;margin-bottom:8px}
     .fs13 .eddanger:hover:not(:disabled){background:#4a2626!important;color:#ffd0c9}
     .fs13 .ederr{color:#ffb4ac;font-size:12px;margin:6px 14px 12px}
-    .fs13 .edfoot{align-items:center;gap:9px;padding:12px 16px;border-top:1px solid #ffffff10;flex-wrap:wrap;background:#181b1d}
+    .fs13 .edfoot{display:flex;align-items:center;justify-content:flex-end;gap:9px;padding:12px 16px;flex-wrap:wrap;background:#1b1f21}
     .fs13 .ednote{flex:1;min-width:130px;color:#8f969b;font-size:11px;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .fs13 .edfoot button{font-size:12px;font-weight:600;padding:7px 14px;background:#2a2f32;border:1px solid #ffffff14}
-    .fs13 .edfoot .edghost{background:transparent;border-color:#ffffff1f}
+    .fs13 .edfoot button{font-size:12px;font-weight:600;padding:7px 14px;background:#2a2f32;border:0}
+    .fs13 .edfoot .edghost{background:#ffffff0a}
     .fs13 .edfoot .edprimary{background:var(--mint);color:#132d26;border-color:transparent}
     .fs13 .edfoot .edprimary:hover:not(:disabled){background:#b8f2db!important;filter:none}
-    @container fest (max-width:780px){.fs13 .edbody{grid-template-columns:1fr;grid-template-rows:minmax(200px,1fr) minmax(120px,42%)}.fs13 .edside{border-left:0;border-top:1px solid #ffffff10}}
+    .fs13 .edalign{display:flex;flex-direction:column;gap:4px}
+    .fs13 .edalignlabel{font-size:11px;color:#8f969b}
+    .fs13 .edalignrow{display:flex;gap:4px;background:#101214;border-radius:9px;padding:3px}
+    .fs13 .edalignbtn{flex:1;min-height:30px;padding:4px 6px;color:#c9cdd0;border-radius:6px}
+    .fs13 .edalignbtn[aria-pressed=true]{color:#0f2a21!important;background:var(--mint)!important}
+    @container fest (max-width:780px){.fs13 .edbody{grid-template-columns:1fr;grid-template-rows:minmax(200px,1fr) minmax(120px,42%)}}
     `
 
     /** Окно правки быстрых действий. */
@@ -2520,7 +2579,7 @@ window.__ModuleLoader__.load({
       const locked=!batch||!targets.length||checked.size!==targets.length
       const ids=current?.id
       const field=React.useRef(null)
-      const label = batch ? 'Отправить × '+targets.length : 'Отправить'
+      const label = batch ? 'Отправить · '+targets.length : 'Отправить'
       const needsTask=!task.trim()
       const buttonText=busy?'В работе…':!targets.length?'Отметьте кадры':locked?'Проверьте отметки':needsTask?'Задать правку':label
       const compact = {fontSize:12, padding:'6px 10px',borderRadius:8}
@@ -2648,15 +2707,12 @@ window.__ModuleLoader__.load({
               h(Icon,{name:'pencil',size:18})),
             sourceName&&h('button',{className:'compare26',type:'button',role:'switch','aria-checked':comparing,
               'aria-label':'Сравнить с оригиналом',title:'Сравнить с оригиналом',onClick:()=>setCompare(value=>!value)},
-              h('svg',{width:22,height:22,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round','aria-hidden':true},
-                h('rect',{x:3,y:5,width:18,height:14,rx:3}),
-                h('path',{d:'M12 2v20'}),
-                h('path',{d:'M5 8a1 1 0 0 1 1-1h4v10H6a1 1 0 0 1-1-1Z',fill:'currentColor',stroke:'none'}))),
+              h(Icon,{name:'splitSquare',size:22})),
 
             comparing&&(before.failed?'':before.url&&h(React.Fragment,null,
               h('img',{src:before.url,alt:'Оригинал',style:{clipPath:'inset(0 '+(100-pos)+'% 0 0)'}}),
               h('span',{className:'badge',style:{left:12}},'До'),h('span',{className:'badge',style:{right:12}},'После'),
-              h('div',{className:'split',style:{left:pos+'%'}},h('span',null,'↔')),
+              h('div',{className:'split',style:{left:pos+'%'}},h('span',null,h(Icon,{name:'moveHorizontal',size:16}))),
               h('input',{type:'range',min:0,max:100,value:pos,'aria-label':'Граница сравнения',onChange:e=>setPos(Number(e.target.value))}))),
             comparing&&!before.url&&h('span',{className:'badge'},before.failed?'Оригинал недоступен':t('panel.loading'))))
       return h('div',{className:'fs13',style:{position:'relative'}},
@@ -3197,10 +3253,7 @@ window.__ModuleLoader__.load({
           width: 26, height: 26, color: T.quiet,
         },
       },
-      h('svg', { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true },
-        h('rect', { x: 3, y: 6, width: 18, height: 14, rx: 2, stroke: 'currentColor', strokeWidth: 1.5 }),
-        h('path', { d: 'M3 10h18', stroke: 'currentColor', strokeWidth: 1.5 }),
-        h('circle', { cx: 7.5, cy: 14.5, r: 1.4, fill: 'currentColor' }))),
+      h(Icon, { name: 'creditCard', size: 22 })),
       h('span', { style: { display: 'flex', flex: 1, flexDirection: 'column', gap: 3, minWidth: 0 } },
         h('span', {
           style: {
@@ -3211,7 +3264,7 @@ window.__ModuleLoader__.load({
         hint === '' ? null : h('span', {
           style: { fontSize: 12, lineHeight: 1.35, color: T.quiet },
         }, hint)),
-      isBound ? h('span', { style: { fontSize: 12, color: T.faint } }, '›') : null)
+      isBound ? h(Icon, { name: 'chevronRight', size: 14, style: { color: T.faint } }) : null)
     }
 
     /** Заголовок вкладки. */
