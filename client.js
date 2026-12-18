@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-42'
+    const BUILD = 'ui-44'
 
     /**
      * Ловушка ошибок.
@@ -216,6 +216,15 @@ window.__ModuleLoader__.load({
         'editor.cancel': 'Закрыть',
         'editor.delete': 'Удалить слой',
         'editor.empty': 'Нет слоёв. Добавьте плашку или пометку.',
+        'editor.select': 'Выделять',
+        'editor.properties': 'Свойства',
+        'editor.layers': 'Слои',
+        'editor.hint': 'Выберите слой на кадре или в списке, либо добавьте новый.',
+        'editor.width': 'Ширина',
+        'editor.height': 'Высота',
+        'editor.toolWidth': 'Толщина линии',
+        'editor.svgOpen': 'SVG',
+        'editor.svgCode': 'Код SVG',
         'editor.loading': 'Открываю редактор…',
         'editor.saved': 'Сохранено',
         'editor.close': 'Закрыть редактор',
@@ -367,6 +376,15 @@ window.__ModuleLoader__.load({
         'editor.cancel': 'Close',
         'editor.delete': 'Delete layer',
         'editor.empty': 'No layers. Add a plate or markup.',
+        'editor.select': 'Select',
+        'editor.properties': 'Properties',
+        'editor.layers': 'Layers',
+        'editor.hint': 'Pick a layer on the frame or in the list, or add a new one.',
+        'editor.width': 'Width',
+        'editor.height': 'Height',
+        'editor.toolWidth': 'Stroke width',
+        'editor.svgOpen': 'SVG',
+        'editor.svgCode': 'SVG code',
         'editor.loading': 'Opening editor…',
         'editor.saved': 'Saved',
         'editor.close': 'Close editor',
@@ -421,6 +439,8 @@ window.__ModuleLoader__.load({
       collapse: 'M8 4l8 8-8 8',
       expand: 'M4 8h16M4 16h16',
       brush: 'M4 20l4-1 9-9-3-3-9 9-1 4zM13 6l3 3 2-2-3-3-2 2z',
+      cursor: 'M5 3l6.5 16 2.4-6.3L20 10.5 5 3z',
+      layers: 'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5',
     }
 
     /**
@@ -1939,7 +1959,9 @@ window.__ModuleLoader__.load({
       const [target, setTarget] = React.useState(null)
       const [revision] = React.useState(0)
       const area = React.useRef(null)
+      const canvas = React.useRef(null)
       const drag = React.useRef(null)
+      const [box, setBox] = React.useState({ w: 0, h: 0 })
 
       React.useEffect(() => {
         let live = true
@@ -1958,6 +1980,26 @@ window.__ModuleLoader__.load({
       const sourceVersion = source === null ? 'original' : 'result'
       const bg = usePhotoUrl(sessionId, folder, photo, sourceVersion, revision, source || undefined)
       const [size, setSize] = React.useState({ w: 1, h: 1 })
+      // Размер области рисования: подгоняем сцену под доступное место, чтобы
+      // кадр целиком влезал в окно и слой правок совпадал с ним по размеру.
+      React.useEffect(() => {
+        const el = canvas.current
+        if (el === null) return
+        const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight })
+        measure()
+        if (typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(el)
+        return () => observer.disconnect()
+      }, [state !== undefined])
+      const ratio = Math.max(1, size.w) / Math.max(1, size.h)
+      const availW = Math.max(1, box.w - 12)
+      const availH = Math.max(1, box.h - 12)
+      let stageW = availW
+      let stageH = stageW / ratio
+      if (stageH > availH) { stageH = availH; stageW = stageH * ratio }
+      // Высота кадра в единицах ширины: Y слоёв тоже в долях ширины.
+      const maxY = Math.max(1, size.h) / Math.max(1, size.w)
       const selectedLayer = layers.find(layer => layer.id === selected)
 
       const update = (id, patch) => setLayers(previous => previous.map(layer => layer.id === id ? { ...layer, ...patch } : layer))
@@ -1999,7 +2041,7 @@ window.__ModuleLoader__.load({
         // иначе на вытянутом кадре пометка уезжала бы по вертикали.
         return [
           Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-          Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.width)),
+          Math.min(maxY, Math.max(0, (event.clientY - rect.top) / rect.width)),
         ]
       }
 
@@ -2014,68 +2056,62 @@ window.__ModuleLoader__.load({
         }
         setLayers(previous => [...previous, draw])
         setSelected(draw.id)
-        drag.current = { id: draw.id, start: [x, y] }
-        event.currentTarget.setPointerCapture?.(event.pointerId)
+        drag.current = { mode: 'draw', id: draw.id, start: [x, y] }
+        area.current?.setPointerCapture?.(event.pointerId)
       }
 
       const onMove = (event) => {
-        if (!drag.current) return
+        const active = drag.current
+        if (!active) return
         const [x, y] = point(event)
-        const { id, start } = drag.current
-        setLayers(previous => previous.map(layer => {
-          if (layer.id !== id) return layer
-          if (layer.tool === 'pen') return { ...layer, points: [...layer.points, [x, y]] }
-          return { ...layer, points: [start, [x, y]] }
-        }))
+        if (active.mode === 'draw') {
+          const { id, start } = active
+          setLayers(previous => previous.map(layer => {
+            if (layer.id !== id) return layer
+            if (layer.tool === 'pen') return { ...layer, points: [...layer.points, [x, y]] }
+            return { ...layer, points: [start, [x, y]] }
+          }))
+          return
+        }
+        if (active.mode === 'move') {
+          update(active.id, {
+            x: Math.min(1, Math.max(0, active.lx + x - active.start[0])),
+            y: Math.min(maxY, Math.max(0, active.ly + y - active.start[1])),
+          })
+          return
+        }
+        if (active.mode === 'resize') {
+          update(active.id, {
+            w: Math.min(1, Math.max(0.02, active.w + x - active.start[0])),
+            h: Math.min(maxY, Math.max(0.02, active.h + y - active.start[1])),
+          })
+        }
       }
 
       const onUp = () => {
         drag.current = null
-        if (tool !== 'select') setTool('select')
+        // Инструмент остаётся выбранным: после одного мазка можно сразу
+        // рисовать следующий, не возвращаясь к кисти каждый раз.
       }
 
       const onLayerDown = (event, layer) => {
         if (tool !== 'select') return
         event.stopPropagation(); event.preventDefault()
         setSelected(layer.id)
-        const rect = area.current.getBoundingClientRect()
         const [x, y] = point(event)
-        drag.current = { id: layer.id, move: { x, y, lx: layer.x ?? 0, ly: layer.y ?? 0 } }
-        event.currentTarget.setPointerCapture?.(event.pointerId)
-        event.currentTarget.onpointermove = (moveEvent) => {
-          const [px, py] = point(moveEvent)
-          const { lx, ly } = drag.current.move
-          update(layer.id, { x: Math.min(1, Math.max(0, lx + px - x)), y: Math.min(1, Math.max(0, ly + py - y)) })
-        }
-        event.currentTarget.onpointerup = (upEvent) => {
-          event.currentTarget.onpointermove = null
-          event.currentTarget.onpointerup = null
-          drag.current = null
-        }
+        drag.current = { mode: 'move', id: layer.id, start: [x, y], lx: layer.x ?? 0, ly: layer.y ?? 0 }
+        area.current?.setPointerCapture?.(event.pointerId)
       }
 
       const onHandleDown = (event, layer) => {
         if (tool !== 'select') return
         event.stopPropagation(); event.preventDefault()
-        const rect = area.current.getBoundingClientRect()
-        const startX = (event.clientX - rect.left) / rect.width
-        const startY = (event.clientY - rect.top) / rect.width
-        const startW = layer.w ?? 0.2
-        const startH = layer.h ?? 0.1
-        const node = event.currentTarget
-        node.setPointerCapture?.(event.pointerId)
-        node.onpointermove = (moveEvent) => {
-          const dx = (moveEvent.clientX - rect.left) / rect.width - startX
-          const dy = (moveEvent.clientY - rect.top) / rect.width - startY
-          update(layer.id, {
-            w: Math.min(1, Math.max(0.02, startW + dx)),
-            h: Math.min(1, Math.max(0.02, startH + dy)),
-          })
+        const [x, y] = point(event)
+        drag.current = {
+          mode: 'resize', id: layer.id, start: [x, y],
+          w: layer.w ?? 0.2, h: layer.h ?? 0.1,
         }
-        node.onpointerup = () => {
-          node.onpointermove = null
-          node.onpointerup = null
-        }
+        area.current?.setPointerCapture?.(event.pointerId)
       }
 
       const save = async (mode) => {
@@ -2129,6 +2165,7 @@ window.__ModuleLoader__.load({
 
       const stage = h('div', {
         ref: area, className: 'edstage',
+        style: box.w > 0 && box.h > 0 ? { width: stageW, height: stageH } : { maxWidth: '100%', maxHeight: '100%' },
         onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: onUp,
       },
       bg.url
@@ -2137,103 +2174,161 @@ window.__ModuleLoader__.load({
       h('img', { className: 'edoverlay', src: 'data:image/svg+xml;utf8,' + encodeURIComponent(overlay), alt: '' }),
       boxes)
 
+      const chip = (value) => h('span', { className: 'edchip', style: { background: value } })
+      const colorField = (label, value, onChange) => h('label', { className: 'edcol' },
+        h('span', null, label),
+        h('span', { className: 'edcolor' }, h('input', { type: 'color', value, onChange: e => onChange(e.target.value) }), h('code', null, String(value).toUpperCase())))
+
       const tools = h('div', { className: 'edtools' },
-        h('input', { type: 'color', value: toolColor, onChange: e => setToolColor(e.target.value), title: 'Цвет пометки' }),
-        h('label', null, t('editor.borderWidth'), h('input', { type: 'range', min: 0.002, max: 0.03, step: 0.001, value: toolWidth, onChange: e => setToolWidth(Number(e.target.value)) })))
+        h('div', { className: 'edtoolrow' },
+          h('button', { type: 'button', className: 'edpick', 'aria-pressed': tool === 'select', title: t('editor.select'), onClick: () => setTool('select') }, h(Icon, { name: 'cursor', size: 15 }), t('editor.select')),
+          h('button', { type: 'button', 'aria-pressed': tool === 'pen', title: t('editor.pen'), onClick: () => setTool(tool === 'pen' ? 'select' : 'pen') }, h(Icon, { name: 'brush', size: 15 })),
+          h('button', { type: 'button', 'aria-pressed': tool === 'rect', title: t('editor.rect'), onClick: () => setTool(tool === 'rect' ? 'select' : 'rect') }, h(Icon, { name: 'emptyBox', size: 15 })),
+          h('button', { type: 'button', 'aria-pressed': tool === 'arrow', title: t('editor.arrow'), onClick: () => setTool(tool === 'arrow' ? 'select' : 'arrow') }, h(Icon, { name: 'moveRight', size: 15 }))),
+        h('div', { className: 'edrow' },
+          colorField('Цвет пометки', toolColor, setToolColor),
+          h('label', { className: 'edcol' }, h('span', null, t('editor.toolWidth')),
+            h('input', { type: 'range', min: 0.002, max: 0.03, step: 0.001, value: toolWidth, onChange: e => setToolWidth(Number(e.target.value)) }))))
 
       const platePanel = selectedLayer && selectedLayer.type === 'plate'
         ? h('div', { className: 'edpanel' },
-            h('label', null, t('editor.text'), h('textarea', { rows: 3, value: selectedLayer.text, onChange: e => update(selectedLayer.id, { text: e.target.value }) })),
-            h('label', null, t('editor.color'), h('input', { type: 'color', value: selectedLayer.color, onChange: e => update(selectedLayer.id, { color: e.target.value }) })),
-            h('label', null, t('editor.background'), h('input', { type: 'color', value: selectedLayer.background, onChange: e => update(selectedLayer.id, { background: e.target.value }) })),
-            h('label', null, t('editor.border'), h('input', { type: 'color', value: selectedLayer.border, onChange: e => update(selectedLayer.id, { border: e.target.value }) })),
-            h('label', null, t('editor.borderWidth'), h('input', { type: 'range', min: 0, max: 0.04, step: 0.002, value: selectedLayer.borderWidth, onChange: e => update(selectedLayer.id, { borderWidth: Number(e.target.value) }) })),
-            h('label', null, t('editor.fontSize'), h('input', { type: 'range', min: 0.02, max: 0.12, step: 0.005, value: selectedLayer.fontSize, onChange: e => update(selectedLayer.id, { fontSize: Number(e.target.value) }) })),
-            h('div', { className: 'edrow' },
-              h('label', null, 'Ширина', h('input', { type: 'range', min: 0.05, max: 0.9, step: 0.02, value: selectedLayer.w, onChange: e => update(selectedLayer.id, { w: Number(e.target.value) }) })),
-              h('label', null, 'Высота', h('input', { type: 'range', min: 0.04, max: 0.6, step: 0.02, value: selectedLayer.h, onChange: e => update(selectedLayer.id, { h: Number(e.target.value) }) }))),
-            h('button', { type: 'button', className: 'eddanger', onClick: () => remove(selectedLayer.id) }, t('editor.delete')))
+            h('label', { className: 'edwide' }, h('span', null, t('editor.text')), h('textarea', { rows: 3, value: selectedLayer.text, onChange: e => update(selectedLayer.id, { text: e.target.value }) })),
+            h('div', { className: 'edgrid' },
+              colorField(t('editor.color'), selectedLayer.color, v => update(selectedLayer.id, { color: v })),
+              colorField(t('editor.background'), selectedLayer.background, v => update(selectedLayer.id, { background: v })),
+              colorField(t('editor.border'), selectedLayer.border, v => update(selectedLayer.id, { border: v }))),
+            h('label', { className: 'edwide' }, h('span', null, t('editor.borderWidth')),
+              h('span', { className: 'edslider' }, h('input', { type: 'range', min: 0, max: 0.04, step: 0.002, value: selectedLayer.borderWidth, onChange: e => update(selectedLayer.id, { borderWidth: Number(e.target.value) }) }), h('output', null, Math.round((selectedLayer.borderWidth ?? 0) * 1000)))),
+            h('label', { className: 'edwide' }, h('span', null, t('editor.fontSize')),
+              h('span', { className: 'edslider' }, h('input', { type: 'range', min: 0.02, max: 0.12, step: 0.005, value: selectedLayer.fontSize, onChange: e => update(selectedLayer.id, { fontSize: Number(e.target.value) }) }), h('output', null, Math.round((selectedLayer.fontSize ?? 0) * 1000)))),
+            h('div', { className: 'edgrid' },
+              h('label', null, h('span', null, t('editor.width')), h('input', { type: 'range', min: 0.05, max: 0.9, step: 0.02, value: selectedLayer.w, onChange: e => update(selectedLayer.id, { w: Number(e.target.value) }) })),
+              h('label', null, h('span', null, t('editor.height')), h('input', { type: 'range', min: 0.04, max: 0.6, step: 0.02, value: selectedLayer.h, onChange: e => update(selectedLayer.id, { h: Number(e.target.value) }) }))),
+            h('button', { type: 'button', className: 'eddanger', onClick: () => remove(selectedLayer.id) }, h(Icon, { name: 'trash', size: 14 }), t('editor.delete')))
         : null
 
       const svgPanel = h('div', { className: 'edpanel' },
-        h('label', null, t('editor.svg'), h('textarea', { rows: 3, value: svgCode, placeholder: t('editor.svgHint'), onChange: e => setSvgCode(e.target.value) })),
+        h('label', { className: 'edwide' }, h('span', null, t('editor.svgCode')), h('textarea', { rows: 3, value: svgCode, placeholder: t('editor.svgHint'), onChange: e => setSvgCode(e.target.value) })),
         h('div', { className: 'edrow' },
-          h('button', { type: 'button', disabled: busy || svgCode.trim() === '', onClick: addSvg }, t('editor.addSvg')),
+          h('button', { type: 'button', className: 'edadd2', disabled: busy || svgCode.trim() === '', onClick: addSvg }, t('editor.addSvg')),
           h('label', { className: 'edfile' }, 'Файл', h('input', { type: 'file', accept: '.svg,image/svg+xml', onChange: loadSvgFile }))))
 
       const layerList = h('div', { className: 'edlayers' },
         layers.length === 0
-          ? h('div', { className: 'tempty' }, t('editor.empty'))
-          : layers.map(layer => h('button', {
-              key: layer.id, type: 'button',
-              className: selected === layer.id ? 'sel' : '',
+          ? h('div', { className: 'edempty' }, t('editor.empty'))
+          : layers.map(layer => h('div', {
+              key: layer.id,
+              className: 'edlayer' + (selected === layer.id ? ' sel' : ''),
+              role: 'button', tabIndex: 0,
               onClick: () => setSelected(layer.id),
-            }, layer.type === 'plate' ? 'Текст: ' + String(layer.text).slice(0, 24) : layer.type === 'svg' ? 'SVG' : 'Пометка: ' + layer.tool)),
-        error !== undefined && h('div', { role: 'alert', className: 'ederr' }, error))
+              onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelected(layer.id) } },
+            },
+            h('span', { className: 'edlicon' }, h(Icon, { name: layer.type === 'plate' ? 'text' : layer.type === 'svg' ? 'image' : layer.tool === 'arrow' ? 'moveRight' : layer.tool === 'rect' ? 'emptyBox' : 'brush', size: 14 })),
+            h('span', { className: 'edlname' }, layer.type === 'plate' ? String(layer.text || 'Плашка').slice(0, 26) : layer.type === 'svg' ? 'SVG' : 'Пометка: ' + layer.tool),
+            h('button', {
+              type: 'button', className: 'edlremove', title: t('editor.delete'), 'aria-label': t('editor.delete') + ': ' + (layer.type === 'plate' ? 'плашка' : layer.tool),
+              onClick: e => { e.stopPropagation(); remove(layer.id) },
+            }, h(Icon, { name: 'trash', size: 13 })))))
 
       const head = h('div', { className: 'edhead' },
         h('button', { type: 'button', onClick: onClose, className: 'edclose', 'aria-label': t('editor.close') }, h(Icon, { name: 'close', size: 16 })),
-        h('strong', null, t('editor.title') + ' · ' + (photo || '')),
-        h('span', { className: 'edmeta' }, target ? 'копия: ' + target : 'новый кадр'),
-        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: addPlate }, h(Icon, { name: 'plus', size: 14 }), t('editor.plate')),
-        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'pen' ? 'select' : 'pen'), 'aria-pressed': tool === 'pen' }, h(Icon, { name: 'brush', size: 14 }), t('editor.pen')),
-        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'rect' ? 'select' : 'rect'), 'aria-pressed': tool === 'rect' }, h(Icon, { name: 'emptyBox', size: 14 }), t('editor.rect')),
-        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: () => setTool(tool === 'arrow' ? 'select' : 'arrow'), 'aria-pressed': tool === 'arrow' }, h(Icon, { name: 'moveRight', size: 14 }), t('editor.arrow')))
+        h('div', { className: 'edtitle' },
+          h('strong', null, t('editor.title')),
+          h('span', null, photo || '')),
+        h('span', { className: 'edmeta' }, target ? target : 'новый кадр'),
+        h('button', { type: 'button', disabled: busy, className: 'edadd', onClick: addPlate }, h(Icon, { name: 'plus', size: 14 }), t('editor.plate')))
 
       const foot = h('div', { className: 'edfoot' },
-        h('span', { className: 'ednote' }, target ? 'Правки сохраняются в копию ' + target : 'Сохранение создаст копию; оригинал не трогается'),
+        h('span', { className: 'ednote' }, target ? 'Копия: ' + target : 'Сохранение создаст копию; оригинал не трогается'),
         h('button', { type: 'button', disabled: busy, onClick: onClose }, t('editor.cancel')),
-        h('button', { type: 'button', disabled: busy || layers.length === 0, onClick: () => save('save') }, busy ? t('panel.sending') : t('editor.save')),
+        h('button', { type: 'button', className: 'edghost', disabled: busy || layers.length === 0, onClick: () => save('save') }, busy ? t('panel.sending') : t('editor.save')),
         h('button', { type: 'button', disabled: busy || layers.length === 0, onClick: () => save('as'), className: 'edprimary' }, t('editor.saveAs')))
 
       return h('div', { className: 'veil17', style: { position: 'fixed' }, onKeyDown: e => { if (e.key === 'Escape' && !busy) onClose() } },
         h('div', {
           role: 'dialog', 'aria-modal': true, 'aria-label': t('editor.title'),
-          className: 'fs13',
-          style: { width: 'min(1120px,96vw)', height: 'min(760px,92vh)', display: 'flex', flexDirection: 'column', background: '#17191b', borderRadius: 16, overflow: 'hidden', position: 'relative' },
+          className: 'fs13 edwin',
+          style: { width: 'min(1180px,96vw)', height: 'min(780px,92vh)', display: 'flex', flexDirection: 'column', background: '#17191b', borderRadius: 16, overflow: 'hidden', position: 'relative' },
         },
         h('style', null, styles13 + look17 + lookEditor),
         head,
         h('div', { className: 'edbody' },
-          h('div', { className: 'edcanvas' }, stage),
-          h('aside', { className: 'edside' }, tools, platePanel, svgPanel, layerList)),
+          h('div', { className: 'edcanvas', ref: canvas }, stage),
+          h('aside', { className: 'edside' },
+            h('div', { className: 'edsection' }, h('div', { className: 'edlabel' }, 'Инструменты'), tools),
+            platePanel && h('div', { className: 'edsection' }, h('div', { className: 'edlabel' }, t('editor.properties')), platePanel),
+            h('div', { className: 'edsection' }, h('div', { className: 'edlabel' }, t('editor.layers')), layerList),
+            h('div', { className: 'edsection' }, h('div', { className: 'edlabel' }, t('editor.svg')), svgPanel))),
         foot))
     }
 
+
     const lookEditor = `
-    .fs13 .edhead{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2a2f33;flex-wrap:wrap}
-    .fs13 .edhead strong{font-size:14px;flex:none}
-    .fs13 .edmeta{flex:1;min-width:80px;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .fs13 .edclose{width:28px;height:28px;padding:0}
-    .fs13 .edadd{font-size:12px;padding:5px 8px;background:#25292c}
-    .fs13 .edadd[aria-pressed=true]{color:var(--mint);background:#233b33}
-    .fs13 .edbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,28%,300px);gap:12px;padding:12px;overflow:hidden}
-    .fs13 .edcanvas{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;background:#0d0f11;border-radius:12px;overflow:hidden}
-    .fs13 .edstage{position:relative;max-width:100%;max-height:100%;line-height:0;touch-action:none;user-select:none}
-    .fs13 .edstage>img:first-child{max-width:100%;max-height:72vh;display:block;pointer-events:none}
+    .fs13 .edwin{color:#f2f4f5;background:#141618!important;box-shadow:0 32px 90px #000b,0 0 0 1px #ffffff12}
+    .fs13 .edwin button{min-height:30px;border-radius:8px}
+    .fs13 .edwin button:hover:not(:disabled){background:#ffffff14}
+    .fs13 .edwin button[aria-pressed=true]{color:#0f2a21!important;background:var(--mint)!important}
+    .fs13 .edwin button:focus-visible,.fs13 .edwin input:focus-visible,.fs13 .edwin textarea:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+    .fs13 .edhead{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #ffffff10;flex-wrap:nowrap;background:#181b1d;min-height:58px}
+    .fs13 .edhead .edclose{width:32px;height:32px;padding:0;background:#ffffff0d;color:#f2f4f5}
+    .fs13 .edtitle{display:flex;flex-direction:column;min-width:0;flex:1;gap:1px}
+    .fs13 .edtitle strong{font-size:14px;font-weight:600;letter-spacing:-.2px;line-height:1.25}
+    .fs13 .edtitle span{font-size:11px;color:#8f969b;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+    .fs13 .edmeta{flex:none;max-width:30%;text-align:right;color:#8f969b;font-size:11px;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .edadd{flex:none;font-size:12px;font-weight:600;padding:7px 12px;background:#2a2f32;color:#f2f4f5;border:1px solid #ffffff14}
+    .fs13 .edbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:0;padding:0;overflow:hidden}
+    .fs13 .edcanvas{min-width:0;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:radial-gradient(120% 120% at 50% 0%,#1d2023 0%,#101214 70%);overflow:hidden;padding:18px}
+    .fs13 .edstage{position:relative;max-width:100%;max-height:100%;line-height:0;touch-action:none;user-select:none;box-shadow:0 10px 40px #0009;border-radius:2px}
+    .fs13 .edstage>img:first-child{width:100%;height:100%;display:block;pointer-events:none}
     .fs13 .edoverlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
     .fs13 .edbox{position:absolute;border:1px dashed transparent;cursor:move;touch-action:none}
-    .fs13 .edbox:hover{border-color:#ffffff66}
-    .fs13 .edbox.sel{border-color:var(--mint);border-style:solid}
-    .fs13 .edhandle{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;display:grid;place-items:center;background:var(--mint);color:#10271e;border-radius:50%;font-size:12px;line-height:1;cursor:nwse-resize}
-    .fs13 .edside{display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
-    .fs13 .edtools,.fs13 .edpanel{display:flex;flex-direction:column;gap:8px;padding:10px;background:#1e2123;border-radius:10px}
-    .fs13 .edpanel label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted)}
-    .fs13 .edpanel textarea{background:#141719;border-radius:8px;padding:6px;min-height:54px}
-    .fs13 .edrow{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
-    .fs13 .edrow label{flex:1;min-width:72px}
-    .fs13 .edrow button{font-size:12px;padding:5px 8px;background:#25292c}
-    .fs13 .edfile{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
-    .fs13 .edlayers{display:flex;flex-direction:column;gap:5px}
-    .fs13 .edlayers button{justify-content:flex-start;font-size:12px;background:#1e2123}
-    .fs13 .edlayers button.sel{background:#29423b;color:var(--mint)}
-    .fs13 .eddanger{background:#4a2626;color:#ffb4ac;font-size:12px}
-    .fs13 .ederr{color:#ffb4ac;font-size:12px}
-    .fs13 .edfoot{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid #2a2f33;flex-wrap:wrap}
-    .fs13 .ednote{flex:1;min-width:120px;color:var(--muted);font-size:12px}
-    .fs13 .edfoot button{font-size:12px;padding:6px 12px;background:#25292c}
-    .fs13 .edfoot .edprimary{background:var(--mint);color:#132d26;font-weight:600}
-    @container fest (max-width:720px){.fs13 .edbody{grid-template-columns:1fr;grid-template-rows:minmax(160px,1fr) auto}.fs13 .edside{max-height:40%}}
+    .fs13 .edbox:hover{border-color:#ffffff5c}
+    .fs13 .edbox.sel{border-color:var(--mint);border-style:solid;box-shadow:0 0 0 1px #a4e7cd55}
+    .fs13 .edhandle{position:absolute;right:-10px;bottom:-10px;width:22px;height:22px;display:grid;place-items:center;background:var(--mint);color:#10271e;border-radius:50%;font-size:12px;line-height:1;cursor:nwse-resize;box-shadow:0 2px 8px #0008}
+    .fs13 .edside{display:flex;flex-direction:column;overflow:auto;min-height:0;border-left:1px solid #ffffff10;background:#181b1d}
+    .fs13 .edsection{padding:14px 14px 4px;display:flex;flex-direction:column;gap:9px}
+    .fs13 .edsection+.edsection{border-top:1px solid #ffffff0d;margin-top:10px;padding-top:14px}
+    .fs13 .edlabel{font-size:10px;font-weight:600;letter-spacing:1.1px;text-transform:uppercase;color:#8f969b}
+    .fs13 .edtools,.fs13 .edpanel{display:flex;flex-direction:column;gap:9px}
+    .fs13 .edtoolrow{display:flex;gap:4px;padding:3px;background:#101214;border-radius:10px}
+    .fs13 .edtoolrow button{flex:1;min-height:34px;padding:5px 6px;color:#c9cdd0;border-radius:7px}
+    .fs13 .edtoolrow button:hover:not(:disabled){background:#ffffff12}
+    .fs13 .edtoolrow .edpick{flex:1.6;gap:6px;font-size:12px}
+    .fs13 .edrow{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+    .fs13 .edgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+    .fs13 .edgrid label,.fs13 .edwide{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:11px;color:#8f969b}
+    .fs13 .edcol{display:flex;flex-direction:column;gap:4px;min-width:0}
+    .fs13 .edcolor{display:flex;align-items:center;gap:7px;background:#101214;border:1px solid #ffffff10;border-radius:8px;padding:4px 7px}
+    .fs13 .edcolor input[type=color]{width:22px;height:22px;padding:0;border:0;border-radius:5px;background:none;cursor:pointer}
+    .fs13 .edcolor code{font-size:10.5px;color:#a9b0b4;font-family:'Cascadia Mono','Consolas',monospace}
+    .fs13 .edpanel textarea{width:100%;background:#101214;border:1px solid #ffffff10;border-radius:8px;padding:8px 9px;min-height:64px;color:#f2f4f5;font:12px/1.45 inherit;resize:vertical}
+    .fs13 .edslider{display:flex;align-items:center;gap:9px}
+    .fs13 .edslider input[type=range]{flex:1;accent-color:var(--mint)}
+    .fs13 .edslider output{flex:none;min-width:30px;text-align:right;font-size:10.5px;color:#a9b0b4;font-family:'Cascadia Mono','Consolas',monospace}
+    .fs13 .edpanel input[type=range]{accent-color:var(--mint);width:100%}
+    .fs13 .edadd2{font-size:12px;padding:6px 11px;background:#2a2f32;border:1px solid #ffffff14}
+    .fs13 .edfile{font-size:11px;color:#8f969b;display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+    .fs13 .edfile input[type=file]{font-size:11px;color:#a9b0b4}
+    .fs13 .edlayers{display:flex;flex-direction:column;gap:3px}
+    .fs13 .edempty{padding:14px;text-align:center;border:1px dashed #ffffff1a;border-radius:10px;color:#8f969b;font-size:12px}
+    .fs13 .edlayer{display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 6px 5px 9px;border-radius:8px;cursor:pointer;color:#dfe3e5;border:1px solid transparent}
+    .fs13 .edlayer:hover{background:#ffffff0c}
+    .fs13 .edlayer.sel{background:#1e3a32;border-color:#a4e7cd55;color:var(--mint)}
+    .fs13 .edlicon{display:grid;place-items:center;width:22px;height:22px;flex:none;border-radius:6px;background:#ffffff0d;color:#b9bfc3}
+    .fs13 .edlayer.sel .edlicon{background:#a4e7cd22;color:var(--mint)}
+    .fs13 .edlname{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .edlremove{flex:none;width:26px;height:26px;min-height:26px;padding:0;background:transparent;color:#8f969b;border-radius:6px}
+    .fs13 .edlremove:hover:not(:disabled){background:#4a2626!important;color:#ffb4ac}
+    .fs13 .eddanger{display:flex;align-items:center;justify-content:center;gap:7px;background:#3a2324;color:#ffb4ac;font-size:12px;padding:7px 12px;margin-bottom:8px}
+    .fs13 .eddanger:hover:not(:disabled){background:#4a2626!important;color:#ffd0c9}
+    .fs13 .ederr{color:#ffb4ac;font-size:12px;margin:6px 14px 12px}
+    .fs13 .edfoot{align-items:center;gap:9px;padding:12px 16px;border-top:1px solid #ffffff10;flex-wrap:wrap;background:#181b1d}
+    .fs13 .ednote{flex:1;min-width:130px;color:#8f969b;font-size:11px;font-family:'Cascadia Mono','Consolas',monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fs13 .edfoot button{font-size:12px;font-weight:600;padding:7px 14px;background:#2a2f32;border:1px solid #ffffff14}
+    .fs13 .edfoot .edghost{background:transparent;border-color:#ffffff1f}
+    .fs13 .edfoot .edprimary{background:var(--mint);color:#132d26;border-color:transparent}
+    .fs13 .edfoot .edprimary:hover:not(:disabled){background:#b8f2db!important;filter:none}
+    @container fest (max-width:780px){.fs13 .edbody{grid-template-columns:1fr;grid-template-rows:minmax(200px,1fr) minmax(120px,42%)}.fs13 .edside{border-left:0;border-top:1px solid #ffffff10}}
     `
 
     /** Окно правки быстрых действий. */
