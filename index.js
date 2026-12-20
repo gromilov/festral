@@ -454,6 +454,7 @@ async function overpass(query) {
   // жёсткий таймаут на попытку, иначе раскладка хаба висит у человека
   // вместо честной ошибки «OSM не ответил».
   const mirrors = [
+    'https://overpass.openstreetmap.fr/api/interpreter',
     'https://overpass-api.de/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
     'https://overpass.private.coffee/api/interpreter',

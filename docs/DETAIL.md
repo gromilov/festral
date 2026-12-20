@@ -205,8 +205,9 @@ PNG из исходника (оригинал или выбранный вари
 `objectDetail` возвращают `coordinates`, карточка хранит поле `координаты`
 строкой «широта, долгота». Раскладка по домам — `sortHub` (без `apply`
 только план; с `apply` создаёт объекты и зовёт `moveHubPhotos`). Overpass
-перебирает три зеркала с таймаутом 20 с на попытку: публичный
-`overpass-api.de` часто отвечает 502.
+перебирает четыре зеркала с таймаутом 20 с на попытку: первым идёт
+`overpass.openstreetmap.fr` (он отвечает, когда `overpass-api.de` отдаёт 502),
+дальше `overpass-api.de`, `overpass.kumi.systems`, `overpass.private.coffee`.
 Текст: `recognizePhotos` (маршрут `recognizeText`), `recognizeHubPhotos`
 (`recognizeHub`), `objectTexts` (`objectTexts`), `searchTexts`
 (`searchTexts`), `readTexts`/`writeTexts`. `objectDetail` и `hubState`
