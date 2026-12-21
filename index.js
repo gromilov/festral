@@ -46,6 +46,20 @@ const OCR_PROMPT = [
 ].join(' ')
 /** Лицо хаба: оживший портрет Кашлак, его постер и мини-галерея. */
 const ASSET_DIR = fileURLToPath(new URL('./assets/', import.meta.url))
+/**
+ * Демо-объект для новой рабочей области.
+ *
+ * Показывается один раз — при первой привязке пустого каталога. Мир и план
+ * Лесгафта 19 уже собраны, поэтому новый человек видит трёхмерную сцену и
+ * план без ручной подготовки данных.
+ */
+const DEMO_OBJECT = {
+  folder: 'Лесгафта 19',
+  address: 'Казань, улица Лесгафта, 19',
+  lat: 55.787095,
+  lon: 49.144361,
+  model: 'demo/lesgafta-model.json',
+}
 const ASSETS = new Map([
   ['kashlak.mp4', { file: 'kashlak.mp4', type: 'video/mp4' }],
   ['kashlak-poster.webp', { file: 'kashlak-poster.webp', type: 'image/webp' }],
@@ -53,6 +67,8 @@ const ASSETS = new Map([
   ['kashlak-3.jpg', { file: 'kashlak-3.jpg', type: 'image/jpeg' }],
   // Leaflet лежит рядом с плагином: карта не зависит от внешней сети для
   // собственного кода, только тайлы карт идут с OSM или Яндекса.
+  ['world-core', { file:'world/dist/world.js', type:'text/javascript; charset=utf-8' }],
+  ...['walk','example'].map(mode=>['world-'+mode, {file:'world/dist/'+mode+'.html',type:'text/plain; charset=utf-8'}]),
   ['leaflet.js', { file: 'leaflet/leaflet.js', type: 'text/javascript; charset=utf-8' }],
   ['leaflet.css', { file: 'leaflet/leaflet.css', type: 'text/css; charset=utf-8' }],
   ['leaflet-LICENSE', { file: 'leaflet/LICENSE', type: 'text/plain; charset=utf-8' }],
@@ -497,7 +513,7 @@ async function overpass(query) {
  * блоком `Действие: Тема`; читаем её оттуда, потому что скрипты чужого iframe
  * недоступны, а postMessage он не слушает.
  */
-const KASHLAK_LANG_URL = 'https://syndicate.su/ai/lYoXUbKl2'
+const KASHLAK_LANG_URL = 'https://syndicate.su/ai/YYWAMTqIW'
 /** Сколько секунд держать прочитанную тему, прежде чем перечитать. */
 const NODE_THEME_TTL = 60_000
 
@@ -991,6 +1007,20 @@ const DEFAULT_ACTIONS = [
 /**
  * Служба рабочего стола.
  */
+import {normalizePlanModel} from './assets/world/project/plan.js'
+function worldModel(m) {
+  if(m?.plan)return normalizePlanModel(m)
+  const within=(v,a,b)=>Number.isFinite(v)&&v>=a&&v<=b
+  if(!m||!['house','point'].includes(m.kind)||!within(m.w,7,32)||!within(m.d,6,30)||
+      !within(m.h,2.8,5)||!Number.isInteger(m.levels)||!within(m.levels,1,6)||
+      !within(m.yaw,-180,180)||typeof m.paint!=='string'||!/^#[0-9a-f]{6}$/i.test(m.paint))
+    throw new Error('Проверьте размеры, этажность, угол и цвет модели')
+  const {kind,w,d,h,levels,yaw,paint}=m
+  return {kind,w,d,h,levels,yaw,paint}
+}
+
+
+
 export class FestralService {
   constructor(ctx, config) {
     this.ctx = ctx
@@ -1072,6 +1102,7 @@ export class FestralService {
       'привязано': binding['привязано'] ?? new Date().toISOString(),
       'каталог': binding['каталог'] ?? '.',
       'рабочая_область': binding['рабочая_область'] ?? basename(root),
+      ...(binding['демо'] === true ? { 'демо': true } : {}),
       'действия': clean,
     }
     await writeFile(this.bindPath(root), JSON.stringify(payload, null, 2) + '\n', 'utf8')
@@ -1097,7 +1128,90 @@ export class FestralService {
       действия: DEFAULT_ACTIONS,
     }
     await writeFile(this.bindPath(root), JSON.stringify(binding, null, 2) + '\n', 'utf8')
+    // Новая рабочая область получает демо-объект Лесгафта 19 с миром и
+    // планом: так человек сразу видит 3D и редактор плана, а не пустой каталог.
+    try {
+      await this.ensureDemo(sessionId)
+    } catch (error) {
+      this.ctx.logger?.warn?.(`festral: демо-объект не создан: ${error.message}`)
+    }
     return { ...binding, root }
+  }
+
+  /**
+   * Создать демо-объект «Лесгафта 19» с моделью и планом.
+   *
+   * Делается один раз: если папка уже есть или в каталоге уже есть объекты,
+   * ничего не меняется. Модель лежит в ассетах плагина, поэтому новая среда
+   * не зависит от внешних файлов и сети.
+   * @param sessionId - сессия.
+   * @returns созданный объект или `undefined`.
+   */
+  async ensureDemo(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (binding === undefined) return undefined
+    const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    let entries = []
+    try {
+      entries = await readdir(catalogRoot, { withFileTypes: true })
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    // Не подмешивать демо в уже заполненный каталог. Считаем заполненным
+    // только тот, где есть хотя бы одна карточка объекта: посторонние папки
+    // рабочей области (черновики, скрипты) не должны мешать демо.
+    let populated = false
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith('.') || entry.name === BIND_DIR
+        || entry.name.toLowerCase() === HUB_DIR.toLowerCase()) continue
+      try {
+        await stat(join(catalogRoot, entry.name, CARD_FILE))
+        populated = true
+        break
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+    const markDone = async () => {
+      const file = this.bindPath(root)
+      let fresh
+      try {
+        fresh = JSON.parse(await readFile(file, 'utf8'))
+      } catch {
+        return
+      }
+      // В файл кладём только его собственные поля: `readBinding` добавляет
+      // служебный root, и его не нужно записывать на диск.
+      if (fresh['демо'] !== true) {
+        await writeFile(file, JSON.stringify({ ...fresh, 'демо': true }, null, 2) + '\n', 'utf8')
+      }
+    }
+    if (populated) {
+      await markDone()
+      return undefined
+    }
+    const dir = inside(catalogRoot, join(catalogRoot, DEMO_OBJECT.folder))
+    try {
+      await stat(join(dir, CARD_FILE))
+      await markDone()
+      return undefined
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await mkdir(join(dir, SRC_DIR), { recursive: true })
+    await mkdir(join(dir, OUT_DIR), { recursive: true })
+    const card = emptyCard(DEMO_OBJECT.folder, DEMO_OBJECT.address)
+    card['координаты'] = formatCoords(DEMO_OBJECT.lat, DEMO_OBJECT.lon)
+    card['модель'] = 'Лесгафта, 19 · дом дворянина Филипсона, 1910 г.'
+    await this.writeCard(dir, card, 'Демонстрационный объект: план и трёхмерный мир уже готовы.')
+    const modelBytes = await readFile(join(ASSET_DIR, DEMO_OBJECT.model), 'utf8')
+    // Проверяем ту же модель, что и при обычном сохранении.
+    const model = worldModel(JSON.parse(modelBytes))
+    await writeFile(join(dir, 'модель-3d.json'), JSON.stringify(model, null, 2) + '\n', 'utf8')
+    await markDone()
+    return { folder: DEMO_OBJECT.folder, path: dir, title: DEMO_OBJECT.folder }
   }
 
   /**
@@ -1126,6 +1240,15 @@ export class FestralService {
     const binding = await this.readBinding(root)
     if (binding === undefined) return { bound: false, root, objects: [] }
     const catalogRoot = inside(root, join(root, binding.каталог ?? '.'))
+    // Старая среда: область привязана до появления демо-объекта. Пустой
+    // каталог один раз получает Лесгафта 19, затем в привязке ставится флаг.
+    if (binding['демо'] !== true) {
+      try {
+        await this.ensureDemo(sessionId)
+      } catch (error) {
+        this.ctx.logger?.warn?.(`festral: демо-объект не создан: ${error.message}`)
+      }
+    }
     const objects = []
     let entries = []
     try {
@@ -1846,6 +1969,54 @@ export class FestralService {
    * @param sessionId - сессия.
    * @returns маркеры объектов.
    */
+  // Geometry belongs to the object folder. No global scene or shared list of buildings.
+  async worldProject(sessionId) {
+    const data = await this.mapObjects(sessionId)
+    const root = this.workspaceOf(sessionId)
+    const binding = await this.readBinding(root)
+    if (!binding) throw new Error('Сначала привяжите каталог Фестрала')
+    const catalog = inside(root, join(root, binding.каталог ?? '.'))
+    const warnings = []
+    for (const m of [...data.markers,...data.missing]) {
+      try {
+        const file = inside(catalog,join(catalog,m.folder,'модель-3d.json'))
+        m.model = worldModel(JSON.parse(await readFile(file,'utf8')))
+      } catch (e) {
+        if(e.code !== 'ENOENT') warnings.push('Проверьте модель «'+m.title+'»')
+      }
+    }
+    let terrain
+    try {
+      const file = join(root,BIND_DIR,'рельеф.json')
+      if ((await stat(file)).size > 12000000) throw Error('Слишком большая сетка')
+      const d = JSON.parse(await readFile(file,'utf8'))
+      if (!Number.isInteger(d.cols)||!Number.isInteger(d.rows)||d.cols<2||d.rows<2||
+          d.cols*d.rows>250000||!Array.isArray(d.heights)||d.heights.length!==d.cols*d.rows||
+          !d.heights.every(v=>v===null||(Number.isFinite(v)&&Math.abs(v)<120000))||
+          ![d.origin.lat,d.origin.lon,d.step,d.x0,d.z0].every(Number.isFinite)||
+          Math.abs(d.origin.lat)>90||Math.abs(d.origin.lon)>180||d.step<=0||d.step>500||
+          (d.roads!=null&&(!Array.isArray(d.roads)||d.roads.length>20000||!d.roads.every(r=>
+            Array.isArray(r)&&r.length===5&&r.every(Number.isFinite)&&r[4]>0&&r[4]<100&&Math.hypot(r[2]-r[0],r[3]-r[1])<2000))))
+        throw Error('Некорректная сетка')
+      terrain = {...d,roads:d.roads||[]}
+    } catch(e) { if(e.code!=='ENOENT') warnings.push('Проверьте .фестрал/рельеф.json') }
+    return {...data,terrain,warnings,planVersion:1}
+  }
+
+  async saveWorldModel(sessionId, folder, model) {
+    const value = worldModel(model)
+    const listing = await this.listObjects(sessionId)
+    const item = listing.objects.find(i=>i.folder===folder)
+    if (!item) throw new Error('Нет такого объекта в проекте')
+    const file = inside(listing.root,join(item.path,'модель-3d.json'))
+    const tmp = file+'.'+randomUUID()+'.tmp'
+    await writeFile(tmp,JSON.stringify(value,null,2)+'\n',{flag:'wx'})
+    try { await rename(tmp,file) } finally { await rm(tmp,{force:true}) }
+    return value
+  }
+
+
+
   async mapObjects(sessionId) {
     const listing = await this.listObjects(sessionId)
     const markers = []
@@ -1891,7 +2062,9 @@ export class FestralService {
   async setObjectCoordinates(sessionId, folder, lat, lon) {
     this.assertNotHub(folder)
     const root = this.workspaceOf(sessionId)
-    const dir = inside(root, join(root, folder))
+    const binding = await this.readBinding(root)
+    const catalog = inside(root,join(root,binding?.каталог ?? '.'))
+    const dir = inside(catalog,join(catalog,folder))
     const card = await this.readObjectAt(dir)
     if (card === undefined) {
       throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
@@ -3901,6 +4074,10 @@ async function dispatch(service, request, signal) {
       )
     case 'sortHub':
       return service.sortHub(request.sessionId, { apply: request.apply === true })
+    case 'worldProject':
+      return service.worldProject(request.sessionId)
+    case 'saveWorldModel':
+      return service.saveWorldModel(request.sessionId, request.folder, request.model)
     case 'mapObjects':
       return service.mapObjects(request.sessionId)
     case 'setCoordinates':

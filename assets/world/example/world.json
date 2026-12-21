@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "kzn-l19",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "layer": "anchor",
+      "type": "house",
+      "params": {
+        "w": 14,
+        "d": 8.6,
+        "h": 3.25,
+        "n": 6,
+        "levels": 2,
+        "doors": [
+          0
+        ],
+        "paint": "#96674c",
+        "trim": "#e2b783",
+        "sideDoor": true,
+        "plate": true,
+        "litBay": 3
+      }
+    },
+    {
+      "id": "study-west",
+      "position": [
+        -14.8,
+        0,
+        -0.65
+      ],
+      "layer": "hypothesis",
+      "type": "house",
+      "params": {
+        "w": 10,
+        "d": 7,
+        "h": 3.55,
+        "n": 4,
+        "levels": 1,
+        "doors": [
+          3
+        ],
+        "paint": "#42706b",
+        "trim": "#c5d7c6",
+        "plate": false,
+        "litBay": null
+      }
+    },
+    {
+      "id": "study-east",
+      "position": [
+        15.5,
+        0,
+        0.45
+      ],
+      "layer": "hypothesis",
+      "type": "house",
+      "params": {
+        "w": 11,
+        "d": 8,
+        "h": 3,
+        "n": 5,
+        "levels": 2,
+        "doors": [
+          0
+        ],
+        "paint": "#977052",
+        "trim": "#e5d2ab",
+        "plate": false,
+        "litBay": null
+      }
+    },
+    {
+      "id": "snow",
+      "type": "street",
+      "layer": "ground"
+    }
+  ],
+  "hidden": [
+    "hypothesis"
+  ],
+  "camera": {
+    "target": [
+      0,
+      3,
+      -2
+    ],
+    "yaw": 20,
+    "pitch": 19,
+    "span": 13
+  },
+  "light": 1
+}

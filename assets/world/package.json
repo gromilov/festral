@@ -1,0 +1,21 @@
+{
+  "name": "kazan-world-core",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/world.mjs",
+    "./kazan": "./example/kazan.js"
+  },
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node test.mjs && node walk-test.mjs && node project-test.mjs"
+  },
+  "dependencies": {
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
+

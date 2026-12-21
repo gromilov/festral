@@ -1,0 +1,15 @@
+{
+  "w": 14,
+  "d": 8.6,
+  "h": 3.25,
+  "n": 6,
+  "levels": 2,
+  "doors": [
+    0
+  ],
+  "paint": "#96674c",
+  "trim": "#e2b783",
+  "sideDoor": true,
+  "plate": true,
+  "litBay": 3
+}

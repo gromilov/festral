@@ -1,0 +1,567 @@
+.atelier .props.wall {
+  gap: 9px;
+}
+.atelier .props.wall label {
+  flex-direction: row;
+  align-items: center;
+}
+@container (max-width:550px) {
+  .atelier .props.wall {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: start;
+    gap: 3px 14px;
+    align-content: center;
+  }
+  .atelier .props.wall label {
+    grid-column: 2;
+    grid-row: 1/3;
+    flex-direction: column;
+  }
+  .atelier .props.wall button {
+    min-height: 26px;
+    margin: 0;
+    font-size: 12px;
+  }
+}
+:host {
+  position: relative;
+}
+.atelier {
+  --sea: #a2e4ce;
+  --base: #16232c;
+  --control: #2b3c48;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: var(--base);
+  display: flex;
+  flex-direction: column;
+  color: #f1f5f6;
+  overflow: auto;
+  font:
+    14px/1.35 'Segoe UI',
+    sans-serif;
+}
+.atelier :is(button, input, select) {
+  background: var(--control);
+  font: inherit;
+  font-size: 13px;
+  border-radius: 8px;
+  min-height: 34px;
+  padding: 0 11px;
+  color: inherit;
+}
+.atelier button,
+.atelier .bar,
+.atelier .tools,
+.atelier .float,
+.atelier .history,
+.atelier .switch,
+.atelier .props {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.atelier button {
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+.atelier svg {
+  flex-shrink: 0;
+}
+.atelier .bar {
+  padding: 9px 14px;
+  flex-shrink: 0;
+}
+.atelier header {
+  gap: 9px;
+}
+.atelier #title {
+  min-width: 50px;
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.atelier #title:disabled {
+  background: transparent;
+  padding: 0;
+  opacity: 1;
+  color: #f4f8fa;
+  -webkit-text-fill-color: #f4f8fa;
+  cursor: default;
+}
+.atelier nav {
+  background: #1e303b;
+  gap: 16px;
+  padding: 8px 14px;
+}
+.atelier .history {
+  margin-left: auto;
+  gap: 0;
+}
+.atelier :is(.history, .tools, .switch) button,
+.atelier #leave,
+.atelier #closeOptions {
+  background: transparent;
+  padding: 0 9px;
+  color: #d9e3ea;
+}
+.atelier .switch,
+.atelier .float {
+  background: #101d25;
+  padding: 3px;
+  border-radius: 10px;
+  gap: 1px;
+}
+.atelier .tools {
+  gap: 2px;
+}
+.atelier[data-view='model'] .tools {
+  display: none;
+}
+.atelier .tools button[aria-pressed='true']:hover {
+  background: #386960;
+}
+.atelier .switch button {
+  min-height: 30px;
+}
+.atelier button:enabled:hover {
+  background: #405662;
+  color: white;
+}
+.atelier button[aria-pressed='true'],
+.atelier #options[aria-expanded='true'] {
+  background: #325750;
+  color: #bcf5de;
+}
+.atelier button.save,
+.atelier .switch button[aria-pressed='true'] {
+  background: var(--sea);
+  color: #16332d;
+  font-weight: 600;
+}
+.atelier button.save:hover {
+  background: #c0f7df;
+  color: #16332d;
+}
+.atelier button:disabled {
+  opacity: 0.42;
+}
+.atelier .views {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.04fr 1fr;
+  min-height: 260px;
+}
+.atelier:not([data-view='both']) .views {
+  grid-template-columns: 1fr;
+}
+.atelier[data-view='plan'] section + section,
+.atelier[data-view='model'] section:first-child,
+.atelier.compact [data-layout='both'] {
+  display: none;
+}
+.atelier section {
+  position: relative;
+  background: #f6f9f8;
+  overflow: hidden;
+}
+.atelier section + section {
+  background: linear-gradient(155deg, #d2e0e7, #ebe6dc);
+}
+.atelier section:first-child canvas {
+  cursor: crosshair;
+}
+.atelier[data-tool='select'] section:first-child canvas {
+  cursor: default;
+}
+.atelier .float {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: #ffffffed;
+  box-shadow: 0 3px 14px #172a3610;
+}
+.atelier .float button {
+  background: transparent;
+  color: #263e49;
+  min-height: 31px;
+  padding: 0 8px;
+}
+.atelier .float button[aria-pressed='true'] {
+  background: #24404c;
+  color: white;
+}
+.atelier footer {
+  padding: 0 16px 10px;
+  flex-shrink: 0;
+}
+.atelier .props {
+  height: 56px;
+  white-space: nowrap;
+  gap: 16px;
+  font-size: 14px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.atelier .props > * {
+  flex-shrink: 0;
+}
+.atelier .props b {
+  font-weight: 600;
+  color: var(--sea);
+}
+.atelier .msg,
+.atelier .foot {
+  font-size: 13px;
+  color: #b8cbd4;
+  line-height: 18px;
+}
+.atelier .msg {
+  min-height: 18px;
+}
+.atelier .msg.bad {
+  color: #ffbc9b;
+}
+.atelier label {
+  margin: 0;
+  gap: 7px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: #c5d6e0;
+}
+.atelier input[type='number'] {
+  width: 75px;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.atelier input[type='color'] {
+  height: 34px;
+  padding: 4px;
+}
+.atelier :is(.remove, #clearOpenings, #agree) {
+  color: #ffc0a8;
+}
+.atelier .remove {
+  margin-left: auto;
+}
+.atelier aside,
+.atelier dialog {
+  color: #fff;
+  background: #1a2a35;
+  border: 0;
+  border-radius: 14px;
+  padding: 16px;
+  width: min(340px, calc(100% - 20px));
+  box-shadow: 0 12px 40px #091c3033;
+}
+.atelier aside {
+  position: absolute;
+  top: 54px;
+  right: 10px;
+  max-height: calc(100% - 66px);
+  overflow: auto;
+}
+.atelier aside .bar,
+.atelier dialog .bar {
+  padding: 0;
+  justify-content: space-between;
+}
+.atelier aside label {
+  margin: 10px 0;
+  justify-content: space-between;
+}
+.atelier aside select {
+  max-width: 65%;
+}
+.atelier aside .foot {
+  margin: 16px 0;
+}
+.atelier dialog {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  max-width: 95vw;
+}
+.atelier dialog::backdrop {
+  background: #0b141a80;
+}
+.atelier dialog p {
+  color: #c5d6e0;
+}
+@container (max-width:980px) {
+  .atelier nav {
+    gap: 8px;
+  }
+  .atelier .tools button {
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    padding: 5px 7px;
+  }
+  .atelier .props {
+    gap: 10px;
+  }
+  .atelier .props label {
+    flex-direction: column;
+    font-size: 11px;
+    gap: 1px;
+    align-items: flex-start;
+  }
+  .atelier .props input {
+    min-height: 29px;
+  }
+}
+@container (max-width:735px) {
+  .atelier header,
+  .atelier nav {
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .atelier #options span {
+    display: none;
+  }
+  .atelier #title {
+    font-size: 14px;
+  }
+  .atelier button {
+    padding: 0 8px;
+  }
+  .atelier nav {
+    flex-wrap: wrap;
+  }
+  .atelier .tools {
+    order: 3;
+    display: grid;
+    width: 100%;
+    grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr 1fr;
+  }
+  .atelier .tools button {
+    min-width: 0;
+    padding: 5px 0;
+    font-size: 11px;
+  }
+  .atelier .switch button {
+    padding: 0 14px;
+  }
+  .atelier .float {
+    left: 6px;
+    top: 8px;
+  }
+  .atelier .float button {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .atelier footer {
+    padding: 0 9px 7px;
+  }
+  .atelier .msg {
+    height: 36px;
+    font-size: 12px;
+    overflow: auto;
+  }
+  .atelier .props {
+    height: 68px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .atelier .props input[type='number'] {
+    width: 65px;
+  }
+  .atelier .props label {
+    font-size: 11px;
+  }
+  .atelier .props.summary {
+    white-space: normal;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 5px 12px;
+  }
+  .atelier .props.detail {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: auto auto;
+    align-content: center;
+    justify-content: start;
+    column-gap: 5px;
+  }
+  .atelier .props.detail label {
+    grid-row: 1/3;
+  }
+  .atelier .props.detail button {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 0 5px;
+    min-height: 29px;
+    font-size: 11px;
+  }
+  .atelier .props.detail b {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+@container (max-width:355px) {
+  .atelier .tools button {
+    font-size: 10px;
+  }
+  .atelier .props.detail input[type='number'] {
+    width: 52px;
+  }
+  .atelier .float button {
+    padding: 0 4px;
+  }
+  .atelier #pin {
+    font-size: 11px;
+  }
+}
+
+.atelier .element-menu {
+  position: absolute;
+  z-index: 10;
+  width: max-content;
+  color: #263843;
+  color-scheme: light;
+}
+.atelier .element-menu .strip,
+.atelier .element-menu form {
+  background: white;
+  box-shadow:
+    0 4px 22px #12263926,
+    0 1px 4px #12263920;
+}
+.atelier .element-menu .strip {
+  display: flex;
+  padding: 5px 7px;
+  gap: 4px;
+  border-radius: 26px;
+}
+.atelier .strip button {
+  position: relative;
+  width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: #f2f5f6;
+}
+.atelier .strip button:last-child {
+  background: white;
+  color: #677882;
+  margin-left: 4px;
+}
+.atelier .strip button:enabled:hover,
+.atelier .strip button[aria-expanded='true'],
+.atelier .catalog button:enabled:hover {
+  background: #d9f4eb;
+  color: #09644e;
+}
+.atelier .strip .danger:enabled:hover,
+.atelier .strip .danger[aria-expanded='true'] {
+  background: #ffe5df;
+  color: #962e20;
+}
+.atelier .strip button:is(:hover, :focus-visible):not([aria-expanded='true'])::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  background: #24323c;
+  color: white;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 1;
+}
+.atelier .strip button:first-child::after {
+  left: 0;
+}
+.atelier .strip button:nth-last-child(-n + 2)::after {
+  right: 0;
+}
+.atelier .element-menu form {
+  position: absolute;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+.atelier .element-menu strong {
+  display: block;
+  font-size: 13px;
+  margin: 2px 6px 6px;
+}
+.atelier .edit-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.atelier .edit-fields label {
+  font-size: 12px;
+  color: #516370;
+}
+.atelier .edit-fields :is(input[type='number'], select) {
+  width: 100%;
+  margin-top: 4px;
+  background: #eef3f6;
+  color: #18323f;
+  box-sizing: border-box;
+}
+.atelier .element-menu .apply {
+  margin-top: 10px;
+  width: 100%;
+  background: #126954;
+  color: white;
+}
+.atelier .element-menu .apply.danger {
+  background: #b33429;
+}
+.atelier .element-menu .apply:hover {
+  filter: brightness(0.91);
+}
+.atelier .edit-fields.catalog {
+  grid-template-columns: 1fr;
+  gap: 1px;
+}
+.atelier .catalog button {
+  background: white;
+  padding: 0 6px;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  white-space: normal;
+  text-align: left;
+}
+.atelier .catalog svg {
+  color: #138569;
+  flex: none;
+}
+.atelier .catalog small {
+  margin-left: auto;
+  color: #536572;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.atelier .catalog button:last-child {
+  color: #126954;
+  background: #eff8f5;
+}
+.atelier .edit-error:not(:empty) {
+  font-size: 12px;
+  color: #ab3126;
+  padding: 6px;
+}
+
+.atelier .edit-fields label {
+  display: block;
+  min-width: 0;
+}
+.atelier .edit-fields label :is(input, select) {
+  display: block;
+}
