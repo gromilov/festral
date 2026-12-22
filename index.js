@@ -12,7 +12,8 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, writeFile, mkdir, readdir, stat, copyFile, rm, appendFile, rename, open } from 'node:fs/promises'
-import { dirname, join, resolve, sep, basename, extname } from 'node:path'
+import { dirname, join, resolve, sep, basename, extname, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -32,6 +33,24 @@ const EDITS_FILE = 'правки.json'
 const PRESENCE_FILE = 'присутствие.json'
 /** Через сколько секунд без пульса снимок панели считается устаревшим. */
 const PRESENCE_STALE_MS = 45000
+/**
+ * Настройки подписки Codex для картинок.
+ *
+ * На разных машинах Codex лежит по-разному (Windows — WindowsApps, macOS —
+ * ~/.codex или приложение). Поэтому путь к auth.json и адрес API — это не
+ * константы, а настройки: их можно поменять в строке плагина, в привязке
+ * рабочей области или в окружении, не трогая код.
+ */
+const CODEX_CLI_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
+const CODEX_AUTH_FILE = 'auth.json'
+/** Картинная модель подписки Codex. */
+const CODEX_IMAGE_MODEL = 'gpt-image-2'
+/** Адрес картинной ручки ChatGPT backend, через которую работает Codex. */
+const CODEX_IMAGE_BASE = 'https://chatgpt.com/backend-api/codex'
+/** Адрес обновления OAuth-токена Codex. */
+const CODEX_REFRESH_URL = 'https://auth.openai.com/oauth/token'
+/** Файл настроек рабочей области для подписки. */
+const SETTINGS_FILE = 'настройки.json'
 /** Промпт распознавания текста на кадре. Только текст, без описаний. */
 const OCR_PROMPT = [
   'Ты — OCR для фотографий домов. Внимательно рассмотри всё изображение,',
@@ -2880,6 +2899,471 @@ export class FestralService {
   }
 
   /**
+   * Где лежит подписка Codex на этой машине.
+   *
+   * Пути и адреса на Windows и macOS разные, а менять их должен человек или
+   * агент без правки плагина. Порядок: настройки рабочей области
+   * (`.фестрал/настройки.json`) → строка плагина → окружение → значения по
+   * умолчанию. Рабочая область важнее плагина: один плагин может стоять на
+   * нескольких машинах, а настройки у каждой свои.
+   * @returns { authFile, baseURL, model, refreshURL, clientId, codexHome, source }
+   */
+  async subscriptionSettings(root) {
+    const env = (name) => {
+      const value = process.env[name]
+      return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+    }
+    const pick = (...candidates) => candidates.find(value =>
+      typeof value === 'string' && value.trim() !== '')?.trim()
+    // Путь к auth.json может прийти из настроек другой машины: раскрываем `~`
+    // и считаем относительный путь от рабочей области, а не от cwd процесса.
+    const normalizeFile = (value) => {
+      const chosen = pick(value)
+      if (chosen === undefined) return undefined
+      let expanded = chosen
+      if (expanded === '~') expanded = homedir()
+      else if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
+        expanded = join(homedir(), expanded.slice(2))
+      }
+      if (!isAbsolute(expanded) && root !== undefined) expanded = resolve(root, expanded)
+      return expanded
+    }
+    const fromFile = root === undefined ? {} : await this.readSubscriptionFile(root)
+    const codexHome = normalizeFile(pick(fromFile.codexHome, this.config.codexHome, env('CODEX_HOME')))
+    const defaults = {
+      authFile: join(codexHome ?? join(homedir(), '.codex'), CODEX_AUTH_FILE),
+      baseURL: CODEX_IMAGE_BASE,
+      model: CODEX_IMAGE_MODEL,
+      refreshURL: CODEX_REFRESH_URL,
+    }
+    const fromConfig = {
+      authFile: pick(this.config.codexAuthFile, this.config.subscriptionAuthFile),
+      baseURL: pick(this.config.codexImageURL),
+      model: pick(this.config.codexImageModel),
+      refreshURL: pick(this.config.codexRefreshURL),
+    }
+    const settings = {
+      authFile: normalizeFile(fromFile.authFile) ?? normalizeFile(fromConfig.authFile)
+        ?? normalizeFile(env('CODEX_AUTH_FILE')) ?? defaults.authFile,
+      baseURL: pick(fromFile.baseURL, fromConfig.baseURL, env('CODEX_IMAGE_BASE'), defaults.baseURL),
+      model: pick(fromFile.model, fromConfig.model, env('CODEX_IMAGE_MODEL'), defaults.model),
+      refreshURL: pick(fromFile.refreshURL, fromConfig.refreshURL, env('CODEX_REFRESH_URL'), defaults.refreshURL),
+      clientId: pick(fromFile.clientId, this.config.codexClientId, env('CODEX_CLIENT_ID'), CODEX_CLI_CLIENT_ID),
+      codexHome: codexHome ?? null,
+      source: Object.keys(fromFile).length > 0
+        ? '.фестрал/настройки.json'
+        : fromConfig.authFile !== undefined
+          ? 'плагин'
+          : env('CODEX_HOME') !== undefined || env('CODEX_AUTH_FILE') !== undefined
+            ? 'окружение'
+            : 'по умолчанию',
+    }
+    return settings
+  }
+
+  /**
+   * Прочитать настройки подписки из `.фестрал/настройки.json`.
+   * Битая настройка не должна ломать всю службу: читаем, что есть.
+   */
+  async readSubscriptionFile(root) {
+    try {
+      const raw = JSON.parse(await readFile(join(root, BIND_DIR, SETTINGS_FILE), 'utf8'))
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+      return raw
+    } catch {
+      return {}
+    }
+  }
+
+  /**
+   * Сохранить настройки подписки в `.фестрал/настройки.json`.
+   * @param root - корень рабочей области.
+   * @param patch - поля: codexHome, authFile, baseURL, model, refreshURL, clientId, provider.
+   * @returns итоговые настройки и путь к файлу.
+   */
+  async saveSubscriptionSettings(root, patch = {}) {
+    const file = join(root, BIND_DIR, SETTINGS_FILE)
+    const current = await this.readSubscriptionFile(root)
+    const next = { ...current }
+    for (const key of ['codexHome', 'authFile', 'baseURL', 'model', 'refreshURL', 'clientId', 'provider']) {
+      if (patch[key] === undefined || patch[key] === null) continue
+      const value = String(patch[key]).trim()
+      if (value !== '' && key === 'provider' && value !== 'routerai' && value !== 'subscription') {
+        throw new FestralError('festral/bad-provider', 'Провайдер изображений: routerai или subscription')
+      }
+      if (value === '') delete next[key]
+      else next[key] = value
+    }
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, JSON.stringify(next, null, 2) + '\n', 'utf8')
+    return { file, settings: next, resolved: await this.subscriptionSettings(root) }
+  }
+
+  /**
+   * Доступно ли изображение по подписке Codex на этой машине.
+   * Ничего не отправляет и не раскрывает токен: только проверяет файл.
+   */
+  async subscriptionStatus(root) {
+    const settings = await this.subscriptionSettings(root)
+    try {
+      const raw = JSON.parse(await readFile(settings.authFile, 'utf8'))
+      const token = raw?.tokens?.access_token
+      if (typeof token !== 'string' || token === '') {
+        return {
+          available: false,
+          authFile: settings.authFile,
+          source: settings.source,
+          message: 'В файле авторизации Codex нет токена доступа — войдите в Codex.',
+        }
+      }
+      const parts = token.split('.')
+      let expiresAt
+      if (parts.length === 3) {
+        try {
+          const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'))
+          if (typeof payload.exp === 'number') expiresAt = new Date(payload.exp * 1000).toISOString()
+        } catch { /* не JWT — не критично */ }
+      }
+      return {
+        available: true,
+        authFile: settings.authFile,
+        source: settings.source,
+        baseURL: settings.baseURL,
+        model: settings.model,
+        hasRefresh: typeof raw?.tokens?.refresh_token === 'string' && raw.tokens.refresh_token !== '',
+        expiresAt: expiresAt ?? null,
+      }
+    } catch (error) {
+      return {
+        available: false,
+        authFile: settings.authFile,
+        source: settings.source,
+        message: `Не читается авторизация Codex (${error.code ?? error.message}). Укажите путь в настройках.`,
+      }
+    }
+  }
+
+  /**
+   * Настройки картинки по подписке для панели и агента.
+   * @param sessionId - сессия.
+   */
+  async imageProviderSettings(sessionId) {
+    const root = this.workspaceOf(sessionId)
+    return {
+      provider: await this.resolveImageProvider(root),
+      settings: await this.subscriptionSettings(root),
+      status: await this.subscriptionStatus(root),
+    }
+  }
+
+  /**
+   * Какой провайдер картинок действует в этой рабочей области.
+   * Настройки рабочей области важнее строки плагина: так переезд на другую
+   * машину не требует правки кода.
+   */
+  async resolveImageProvider(root) {
+    const file = await this.readSubscriptionFile(root)
+    const chosen = String(file.provider ?? this.config.imageProvider ?? 'routerai').trim()
+    if (chosen !== 'routerai' && chosen !== 'subscription') {
+      throw new FestralError('festral/bad-provider', `Неизвестный провайдер изображений: ${chosen}`)
+    }
+    return chosen
+  }
+
+  /**
+   * Сохранить настройки подписки в `.фестрал/настройки.json`.
+   * Агент меняет путь без правки плагина: authFile, baseURL, model, refreshURL.
+   */
+  async saveImageProviderSettings(sessionId, patch = {}) {
+    const root = this.workspaceOf(sessionId)
+    const saved = await this.saveSubscriptionSettings(root, patch)
+    return {
+      file: saved.file,
+      provider: await this.resolveImageProvider(root),
+      settings: saved.resolved,
+      status: await this.subscriptionStatus(root),
+    }
+  }
+
+  /**
+   * Заголовки и токен подписки; при истёкшем токене обновляет его.
+   * Токен и refresh_token никуда не выводятся.
+   */
+  async subscriptionAuth(root, forceRefresh = false) {
+    const settings = await this.subscriptionSettings(root)
+    const read = async () => JSON.parse(await readFile(settings.authFile, 'utf8'))
+    let auth
+    try {
+      auth = await read()
+    } catch (error) {
+      throw new FestralError(
+        'festral/no-codex-auth',
+        `Не читается авторизация Codex: ${settings.authFile} (${error.code ?? error.message}). Войдите в Codex или укажите путь в настройках.`,
+      )
+    }
+    let token = auth?.tokens?.access_token
+    const account = auth?.tokens?.account_id
+    if (typeof token !== 'string' || token === '' || typeof account !== 'string' || account === '') {
+      throw new FestralError(
+        'festral/no-codex-auth',
+        'В Codex нет активного входа по подписке. Войдите в Codex и повторите.',
+      )
+    }
+    // Протухший или близкий к истечению токен обновляем заранее — иначе первый
+    // же запрос вернёт 401, а картинка не сгенерируется.
+    if (forceRefresh || this.tokenExpiresSoon(token)) {
+      auth = await this.refreshSubscriptionAuth(settings, auth)
+      token = auth.tokens.access_token
+      if (typeof token !== 'string' || token === '') {
+        throw new FestralError('festral/no-codex-auth', 'Не удалось обновить токен Codex.')
+      }
+    }
+    return { settings, auth, token, account: auth.tokens.account_id ?? account }
+  }
+
+  /** Истекает ли JWT в ближайшие 2 минуты (или уже истёк). */
+  tokenExpiresSoon(token) {
+    try {
+      const parts = String(token).split('.')
+      if (parts.length !== 3) return false
+      const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'))
+      if (typeof payload.exp !== 'number') return false
+      return payload.exp * 1000 - 120000 <= Date.now()
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Обновить OAuth-токен Codex по refresh_token и переписать auth.json.
+   * Тот же поток, которым пользуется сам Codex: JSON на /oauth/token.
+   */
+  async refreshSubscriptionAuth(settings, auth) {
+    let refreshToken = auth?.tokens?.refresh_token
+    if (typeof refreshToken !== 'string' || refreshToken === '') {
+      throw new FestralError(
+        'festral/no-codex-refresh',
+        'Токен Codex истёк, а ключа обновления нет. Войдите в Codex заново.',
+      )
+    }
+    let response
+    try {
+      response = await fetch(settings.refreshURL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'refresh_token',
+          client_id: settings.clientId,
+          refresh_token: refreshToken,
+          refresh_reason: 'proactive_expiry',
+        }),
+        signal: AbortSignal.timeout(45000),
+      })
+    } catch (error) {
+      throw new FestralError(
+        'festral/codex-refresh-failed',
+        `Не удалось обновить токен Codex (${error.message}).`,
+      )
+    }
+    const raw = await response.text()
+    let data
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      throw new FestralError('festral/codex-refresh-failed', `Обновление токена Codex: HTTP ${response.status}, не JSON.`)
+    }
+    if (!response.ok || typeof data.access_token !== 'string') {
+      throw new FestralError(
+        'festral/codex-refresh-failed',
+        `Обновление токена Codex: HTTP ${response.status}: ${String(data.error ?? data.error_description ?? raw).slice(0, 200)}`,
+      )
+    }
+    const next = {
+      ...auth,
+      tokens: {
+        ...auth.tokens,
+        access_token: data.access_token,
+        ...(typeof data.id_token === 'string' ? { id_token: data.id_token } : {}),
+        ...(typeof data.refresh_token === 'string' ? { refresh_token: data.refresh_token } : {}),
+      },
+      last_refresh: new Date().toISOString(),
+    }
+    // Писать пытаемся туда же, где лежит файл. На чужом файле может не быть
+    // прав — тогда возвращаем токен в память, а сообщаем лишь предупреждением.
+    try {
+      const tmp = settings.authFile + '.festral-' + randomUUID() + '.tmp'
+      await writeFile(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8')
+      await rename(tmp, settings.authFile)
+    } catch (error) {
+      this.ctx.logger?.warn?.(`festral: новый токен Codex не записан в auth.json: ${error.message}`)
+    }
+    return next
+  }
+
+  /**
+   * Вызвать картинную ручку подписки Codex.
+   * @returns { b64_json, revisedPrompt?, usage?, status }
+   */
+  async codexImageRequest(options) {
+    const { root, mode, prompt, body, signal } = options
+    // options.fetch — подмена сети в тестах, не для боевого пути.
+    const doFetch = options.fetch ?? fetch
+    let auth = await this.subscriptionAuth(root)
+    const call = async (current) => doFetch(`${current.settings.baseURL}/images/${mode}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${current.token}`,
+        'chatgpt-account-id': current.account,
+        originator: 'codex_cli_rs',
+      },
+      body: JSON.stringify({
+        ...body,
+        prompt,
+        model: current.settings.model,
+        background: body.background ?? 'opaque',
+        quality: body.quality ?? 'auto',
+        size: body.size ?? 'auto',
+      }),
+      signal: signal ?? AbortSignal.timeout(180000),
+    })
+    let response
+    try {
+      response = await call(auth)
+      if (response.status === 401) {
+        // Токен живой, но ручка его уже не принимает — обновляем и повторяем
+        // один раз. Больше одного повтора не делаем, чтобы не зациклиться.
+        auth = await this.subscriptionAuth(root, true)
+        response = await call(auth)
+      }
+    } catch (error) {
+      if (error instanceof FestralError) throw error
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+        throw new FestralError('festral/image-timeout', 'Генерация изображения не уложилась в 3 минуты.')
+      }
+      throw new FestralError('festral/image-failed', `Генерация изображения: ${error.message}`)
+    }
+    const raw = await response.text()
+    if (response.status === 429) {
+      let hint = raw.slice(0, 200)
+      try {
+        hint = JSON.parse(raw)?.error?.message ?? hint
+      } catch { /* оставляем как есть */ }
+      throw new FestralError('festral/image-rate-limit', `Лимит картинок подписки: ${hint}. Повторите позже.`)
+    }
+    if (!response.ok) {
+      let hint = raw.slice(0, 300)
+      try {
+        hint = JSON.parse(raw)?.error?.message ?? hint
+      } catch { /* оставляем как есть */ }
+      throw new FestralError('festral/image-failed', `Генерация изображения: HTTP ${response.status}: ${hint}`)
+    }
+    let data
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      throw new FestralError('festral/image-failed', 'Генерация изображения: ответ не JSON.')
+    }
+    const first = Array.isArray(data.data) ? data.data[0] : undefined
+    if (typeof first?.b64_json !== 'string' || first.b64_json === '') {
+      throw new FestralError('festral/no-image', 'Подписка вернула пустой ответ без картинки.')
+    }
+    return {
+      b64_json: first.b64_json,
+      revisedPrompt: first.revised_prompt,
+      size: data.size,
+      background: data.background,
+    }
+  }
+
+  /**
+   * Сгенерировать картинку по подписке Codex и сохранить в папку готовых.
+   *
+   * Это отдельный от RouterAI путь: он не тратит деньги и не ходит через
+   * языковую модель. Оригинал не трогается, новый файл получает следующий
+   * номер варианта.
+   */
+  async generateImage(options) {
+    const { sessionId, folder, prompt } = options
+    const root = this.workspaceOf(sessionId)
+    if (folder !== undefined && folder !== null) this.assertNotHub(folder)
+    const result = await this.generateImageToFolder({ root, folder, prompt })
+    return result
+  }
+
+  /**
+   * Общая часть: сгенерировать картинку и записать её в папку.
+   * @param options - root, folder (может быть `undefined`), prompt.
+   */
+  async generateImageToFolder(options) {
+    const { root, folder } = options
+    const prompt = String(options.prompt ?? '').trim()
+    if (prompt === '') {
+      throw new FestralError('festral/no-task', 'Пустое задание: напишите, что нарисовать')
+    }
+    const dir = folder === undefined || folder === null ? undefined : inside(root, join(root, folder))
+    if (dir !== undefined) {
+      const card = await this.readObjectAt(dir)
+      if (card === undefined) {
+        throw new FestralError('festral/no-object', `Объект «${folder}» не найден`)
+      }
+    }
+    const started = Date.now()
+    const result = await this.codexImageRequest({
+      root,
+      mode: 'generations',
+      prompt,
+      body: {},
+    })
+    const bytes = Buffer.from(result.b64_json, 'base64')
+    // Файл — PNG: картинная ручка отдаёт PNG в base64.
+    const extension = '.png'
+    // В объекте сгенерированная с нуля картинка — новый исходный кадр: панель
+    // показывает только то, что начинается с трёхзначного id. Без объекта —
+    // просто папка готовые/ рабочей области.
+    const outputDir = dir === undefined ? join(root, 'готовые') : join(dir, SRC_DIR)
+    await mkdir(outputDir, { recursive: true })
+    const existing = await this.namesIn(outputDir)
+    let next = 1
+    for (const name of existing) {
+      const id = idOf(name)
+      if (id !== undefined) next = Math.max(next, Number(id) + 1)
+    }
+    const id = String(next).padStart(3, '0')
+    const stem = safeStem(prompt.slice(0, 40))
+    let outputName = `${id}-${stem}${extension}`
+    let guard = 0
+    while (existing.includes(outputName) && guard < 1000) {
+      guard += 1
+      outputName = `${id}-${stem}-${guard}${extension}`
+    }
+    await writeFile(join(outputDir, outputName), bytes)
+    if (dir !== undefined) {
+      await this.refreshCard(dir)
+      await this.appendLog(dir, {
+        операция: 'генерация',
+        действие: 'по подписке',
+        задание: prompt,
+        файл: outputName,
+        модель: (await this.subscriptionSettings(root)).model,
+        провайдер: 'subscription',
+        стоимость: 0,
+        мс: Date.now() - started,
+      })
+    }
+    const settings = await this.subscriptionSettings(root)
+    return {
+      output: join(outputDir, outputName),
+      outputName,
+      bytes: bytes.length,
+      size: result.size ?? '',
+      model: settings.model,
+      ms: Date.now() - started,
+    }
+  }
+
+  /**
    * Каталог моделей с ценой. Кэшируется на время жизни службы.
    * @returns модели, умеющие принимать картинку и отдавать картинку.
    */
@@ -2959,21 +3443,32 @@ export class FestralService {
       throw new FestralError('festral/no-task', 'Пустое задание: напишите, что сделать с кадром')
     }
 
-    // Модель обязательна: без неё провайдер отвечает «model is missing».
-    // Порядок: явный аргумент → карточка объекта → значение по умолчанию.
-    const card = await this.readObjectAt(dir)
-    const chosen = [
-      options.model,
-      card?.data['модель'],
-      this.config.defaultModel,
-    ].find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
-    if (chosen === undefined) {
-      throw new FestralError('festral/no-model', 'Не выбрана модель: укажите её или задайте модель по умолчанию')
+    // Провайдер: RouterAI (платно, по ключу) или подписка Codex (без денег).
+    // Порядок: явный аргумент → настройки рабочей области → строка плагина.
+    const provider = options.provider ?? await this.resolveImageProvider(root)
+    if (provider !== 'routerai' && provider !== 'subscription') {
+      throw new FestralError('festral/bad-provider', `Неизвестный провайдер изображений: ${provider}`)
     }
-    const model = chosen.trim()
-
-    const key = await this.routerKey()
-    if (key === undefined) throw new FestralError('festral/no-key', 'Нет ключа RouterAI')
+    const card = await this.readObjectAt(dir)
+    // Модель обязательна только для RouterAI: без неё провайдер отвечает
+    // «model is missing». Для подписки модель задана в настройках Codex.
+    let model
+    let key
+    if (provider === 'routerai') {
+      const chosen = [
+        options.model,
+        card?.data['модель'],
+        this.config.defaultModel,
+      ].find(candidate => typeof candidate === 'string' && candidate.trim() !== '')
+      if (chosen === undefined) {
+        throw new FestralError('festral/no-model', 'Не выбрана модель: укажите её или задайте модель по умолчанию')
+      }
+      model = chosen.trim()
+      key = await this.routerKey()
+      if (key === undefined) throw new FestralError('festral/no-key', 'Нет ключа RouterAI')
+    } else {
+      model = (await this.subscriptionSettings(root)).model
+    }
     let bytes
     try {
       bytes = await readFile(original)
@@ -2986,36 +3481,53 @@ export class FestralService {
       ? 'image/jpeg'
       : extensionOf === 'webp' ? 'image/webp' : extensionOf === 'bmp' ? 'image/bmp' : 'image/png'
     const dataUri = `data:${mime};base64,${bytes.toString('base64')}`
-    const body = {
-      model,
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'text', text: task },
-          { type: 'image_url', image_url: { url: dataUri } },
-        ],
-      }],
-      modalities: ['image', 'text'],
-    }
     const started = Date.now()
-    const response = await fetch(`${this.config.baseURL ?? 'https://routerai.ru/api/v1'}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const text = await response.text()
-    if (!response.ok) {
-      throw new FestralError('festral/model-failed', `Модель ответила HTTP ${response.status}: ${text.slice(0, 300)}`)
+    let outputBase
+    let extension
+    let usage = {}
+    let cost = 0
+    if (provider === 'subscription') {
+      const result = await this.codexImageRequest({
+        root,
+        mode: 'edits',
+        prompt: task,
+        body: { images: [{ image_url: dataUri }] },
+      })
+      outputBase = Buffer.from(result.b64_json, 'base64')
+      extension = '.png'
+    } else {
+      const body = {
+        model,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: task },
+            { type: 'image_url', image_url: { url: dataUri } },
+          ],
+        }],
+        modalities: ['image', 'text'],
+      }
+      const response = await fetch(`${this.config.baseURL ?? 'https://routerai.ru/api/v1'}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const text = await response.text()
+      if (!response.ok) {
+        throw new FestralError('festral/model-failed', `Модель ответила HTTP ${response.status}: ${text.slice(0, 300)}`)
+      }
+      const payload = JSON.parse(text)
+      const images = payload.choices?.[0]?.message?.images ?? []
+      const url = images[0]?.image_url?.url ?? ''
+      const comma = url.indexOf(',')
+      if (comma === -1) {
+        throw new FestralError('festral/no-image', 'Модель не вернула кадр')
+      }
+      outputBase = Buffer.from(url.slice(comma + 1), 'base64')
+      extension = url.slice(0, comma).includes('jpeg') ? '.jpg' : '.png'
+      usage = payload.usage ?? {}
+      cost = payload.usage?.cost ?? 0
     }
-    const payload = JSON.parse(text)
-    const images = payload.choices?.[0]?.message?.images ?? []
-    const url = images[0]?.image_url?.url ?? ''
-    const comma = url.indexOf(',')
-    if (comma === -1) {
-      throw new FestralError('festral/no-image', 'Модель не вернула кадр')
-    }
-    const outputBase = Buffer.from(url.slice(comma + 1), 'base64')
-    const extension = url.slice(0, comma).includes('jpeg') ? '.jpg' : '.png'
     const outputDir = join(dir, OUT_DIR)
     await mkdir(outputDir, { recursive: true })
     // Варианты не перезаписываются: каждая генерация — новый файл с номером.
@@ -3031,16 +3543,23 @@ export class FestralService {
       outputName = `${id}-${title}-v${number}${extension}`
     }
     await writeFile(join(outputDir, outputName), outputBase)
-    const cost = payload.usage?.cost ?? 0
     // Счёт — в карточку, как решил Архитектор: секцией, не отдельным файлом.
     // Пишем её вместе со свежими счётчиками и НЕ перечитываем с диска: повторное
     // чтение вернуло бы запись без наших правок и молча потеряло счёт.
     if (card !== undefined) {
       const tally = card.data['счёт'] ?? { генераций: 0, стоимость: 0, валюта: 'RUB' }
-      tally['генераций'] = (tally['генераций'] ?? 0) + 1
-      tally['стоимость'] = Math.round(((tally['стоимость'] ?? 0) + cost) * 100) / 100
+      if (provider === 'subscription') {
+        // Подписка не тратит деньги: считаем её отдельным счётчиком, чтобы не
+        // искажать цену принятого кадра и расход RouterAI.
+        const sub = tally['подписка'] ?? { генераций: 0 }
+        sub['генераций'] = (sub['генераций'] ?? 0) + 1
+        tally['подписка'] = sub
+      } else {
+        tally['генераций'] = (tally['генераций'] ?? 0) + 1
+        tally['стоимость'] = Math.round(((tally['стоимость'] ?? 0) + cost) * 100) / 100
+      }
       card.data['счёт'] = tally
-      card.data['модель'] = model
+      if (provider === 'routerai') card.data['модель'] = model
       // Свежий вариант сразу становится выбранным: человек ждёт увидеть результат.
       const frames = card.data['кадры'] ?? {}
       frames[id] = { ...(frames[id] ?? {}), 'основа':'вариант', 'выбран': outputName }
@@ -3060,9 +3579,10 @@ export class FestralService {
       файл_основы: basename(original),
       основа: options.base === 'result' ? 'вариант' : 'оригинал',
       модель: model,
+      провайдер: provider,
       стоимость: cost,
       мс: Date.now() - started,
-      токены: payload.usage?.completion_tokens ?? null,
+      токены: usage?.completion_tokens ?? null,
     })
     return {
       photo,
@@ -3070,7 +3590,8 @@ export class FestralService {
       outputName,
       cost,
       ms: Date.now() - started,
-      usage: payload.usage ?? {},
+      usage,
+      provider,
     }
   }
 
@@ -3244,6 +3765,7 @@ export class FestralService {
           task: options.task,
           action: options.action,
           model: options.model,
+          provider: options.provider,
           base: input.base,sourceName:input.sourceName,verifySource:!!options.sources,
         })
         total += result.cost
@@ -3898,6 +4420,15 @@ const DEFAULTS = {
   // Модель распознавания текста. Дешёвая зрячая модель: читает таблички и
   // доски; задаётся строкой патча, если нужно поменять.
   ocrModel: 'google/gemini-3-flash-preview',
+  // Откуда брать картинки по умолчанию: routerai (платно) или subscription
+  // (подписка Codex). Путь к auth.json подписки ищется сам, а если на машине
+  // он другой — задаётся в .фестрал/настройки.json или здесь.
+  imageProvider: 'routerai',
+  codexAuthFile: undefined,
+  codexImageURL: undefined,
+  codexImageModel: undefined,
+  codexRefreshURL: undefined,
+  codexClientId: undefined,
 }
 
 /**
@@ -4164,6 +4695,7 @@ async function dispatch(service, request, signal) {
       return service.runSources({
         sessionId:request.sessionId,folder:request.folder,photos:request.photos,
         sources:request.sources,task:request.task,model:request.model,
+        provider:request.provider,action:request.action,
       })
     case 'run':
       return service.runMany({
@@ -4173,6 +4705,7 @@ async function dispatch(service, request, signal) {
         task: request.task,
         action: request.action,
         model: request.model,
+        provider: request.provider,
         base: request.base,sourceName:request.sourceName,
       })
     case 'clean':
@@ -4183,6 +4716,17 @@ async function dispatch(service, request, signal) {
         task: request.task ?? CLEAN_PROMPT,
         action: 'очистка',
         model: request.model,
+        provider: request.provider,
+      })
+    case 'imageProvider':
+      return service.imageProviderSettings(request.sessionId, request)
+    case 'saveImageProvider':
+      return service.saveImageProviderSettings(request.sessionId, request)
+    case 'generateImage':
+      return service.generateImage({
+        sessionId: request.sessionId,
+        folder: request.folder,
+        prompt: request.prompt,
       })
     case 'watermark':
       return service.applyWatermark({
@@ -4375,6 +4919,11 @@ function registerTools(ctx, service) {
           description: 'Что сделать с кадром своими словами; без него — уборка помещения',
         },
         model: { type: 'string', description: 'Идентификатор модели; без него — модель по умолчанию' },
+        provider: {
+          type: 'string',
+          enum: ['routerai', 'subscription'],
+          description: 'Откуда генерировать: routerai (платно, по ключу) или subscription (подписка Codex, без денег); без него — из настройки плагина',
+        },
       },
       output: {
         schema: {
@@ -4422,7 +4971,103 @@ function registerTools(ctx, service) {
           task: args.task ?? CLEAN_PROMPT,
           action: args.task === undefined ? 'очистка' : 'задание',
           model: args.model,
+          provider: args.provider,
         })
+      },
+    })
+
+    add({
+      name: 'generate_image',
+      description: 'Сгенерировать изображение по подписке Codex (ChatGPT) и сохранить PNG новым кадром (исходники/ объекта) или в готовые/ рабочей области. Не тратит ключ RouterAI и не зовёт языковую модель.',
+      parameters: {
+        prompt: { type: 'string', required: true, description: 'Что нарисовать' },
+        folder: { type: 'string', description: 'Папка объекта; без неё — в готовые/ рабочей области' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            output: { type: 'string' },
+            outputName: { type: 'string' },
+            bytes: { type: 'number' },
+            size: { type: 'string' },
+            model: { type: 'string' },
+            ms: { type: 'number' },
+          },
+          required: ['output', 'outputName', 'bytes', 'model', 'ms'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Изображение по подписке: ${value.outputName} · ${value.model} · ${(value.bytes / 1024).toFixed(0)} КБ · ${(value.ms / 1000).toFixed(1)} с`),
+      },
+      async execute(args, exec) {
+        return service.generateImage({
+          sessionId: exec.agent.id,
+          folder: args.folder,
+          prompt: args.prompt,
+        })
+      },
+    })
+
+    add({
+      name: 'image_provider_status',
+      description: 'Проверить, доступна ли генерация изображений по подписке Codex на этой машине: где лежит auth.json, какая модель и адрес, истёк ли токен. Ничего не отправляет.',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string' },
+            settings: { type: 'object', additionalProperties: true },
+            status: { type: 'object', additionalProperties: true },
+          },
+          required: ['provider', 'settings', 'status'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          value.status.available
+            ? `Подписка Codex доступна: ${value.status.authFile} · ${value.status.model} · источник: ${value.status.source}`
+            : `Подписка Codex недоступна: ${value.status.message ?? 'нет авторизации'}`),
+      },
+      async execute(_args, exec) {
+        return service.imageProviderSettings(exec.agent.id)
+      },
+    })
+
+    add({
+      name: 'set_image_provider',
+      description: 'Задать пути и адрес подписки Codex для этой рабочей области без правки плагина: codexHome, authFile (путь к auth.json), baseURL, model, refreshURL и провайдер. Сохраняется в .фестрал/настройки.json.',
+      parameters: {
+        codexHome: { type: 'string', description: 'Папка Codex на этой машине (например ~/.codex); из неё берётся auth.json' },
+        authFile: { type: 'string', description: 'Абсолютный путь к auth.json Codex на этой машине' },
+        baseURL: { type: 'string', description: 'Адрес картинной ручки, по умолчанию https://chatgpt.com/backend-api/codex' },
+        model: { type: 'string', description: 'Модель картинок, по умолчанию gpt-image-2' },
+        refreshURL: { type: 'string', description: 'Адрес обновления токена, по умолчанию https://auth.openai.com/oauth/token' },
+        provider: {
+          type: 'string',
+          enum: ['routerai', 'subscription'],
+          description: 'Провайдер картинок по умолчанию для этой рабочей области',
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            file: { type: 'string' },
+            settings: { type: 'object', additionalProperties: true },
+            status: { type: 'object', additionalProperties: true },
+          },
+          required: ['file', 'settings', 'status'],
+          additionalProperties: true,
+        },
+        render: (_args, value) => text(
+          `Настройки подписки сохранены: ${value.file}` +
+          (value.status.available
+            ? ` · ${value.settings.authFile}`
+            : ` · ${value.status.message ?? 'авторизация пока не найдена'}`)),
+      },
+      async execute(args, exec) {
+        return service.saveImageProviderSettings(exec.agent.id, args)
       },
     })
 

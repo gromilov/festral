@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-60'
+    const BUILD = 'ui-61'
 
     /**
      * Ловушка ошибок.
@@ -103,6 +103,10 @@ window.__ModuleLoader__.load({
         'panel.model': 'Модель',
         'panel.noModel': 'не выбрана',
         'panel.perShot': 'кадр',
+        'panel.provider': 'Подписка Codex',
+        'panel.provider.routerai': 'RouterAI · по ключу',
+        'panel.provider.subscription': 'Подписка Codex · бесплатно',
+        'panel.provider.unavailable': 'Подписка недоступна',
         'panel.back': 'К списку',
         'panel.logClean': 'Убрал вещи владельца',
         'panel.logWatermark': 'Нанесена надпись',
@@ -267,6 +271,10 @@ window.__ModuleLoader__.load({
         'panel.model': 'Model',
         'panel.noModel': 'none selected',
         'panel.perShot': 'shot',
+        'panel.provider': 'Codex subscription',
+        'panel.provider.routerai': 'RouterAI · API key',
+        'panel.provider.subscription': 'Codex subscription · free',
+        'panel.provider.unavailable': 'Subscription unavailable',
         'panel.back': 'Back to list',
         'panel.logClean': 'Removed the owner’s belongings',
         'panel.logWatermark': 'Lettering applied',
@@ -2673,6 +2681,10 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
       const [textOpenFor, setTextOpenFor] = React.useState(undefined)
       const [editorOpen, setEditorOpen] = React.useState(false)
       const [deskOpen, setDeskOpen] = React.useState(true)
+      // Провайдер картинок: RouterAI (платно) или подписка Codex (без денег).
+      // Настройка живёт в .фестрал/настройки.json и читается из службы.
+      const [provider, setProvider] = React.useState(undefined)
+      const [providerStatus, setProviderStatus] = React.useState(undefined)
       // Своя ошибка экрана: загрузка и открытие папки сообщают сюда, а не
       // всплывают в консоль, которую человек не видит.
       const [error, setError] = React.useState(undefined)
@@ -2682,6 +2694,18 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
         invoke('actions', { sessionId })
           .then(list => { if (live) setActions(Array.isArray(list) ? list.map(a=>({...a,label:({"Кухня · столешница":"Освободить столешницу","Комната · пол":"Убрать вещи с пола","Полки · мелкие вещи":"Освободить полки","Санузел · поверхности":"Убрать флаконы и полотенца"})[a.label]??a.label})) : []) })
           .catch(() => { if (live) setActions([]) })
+        return () => { live = false }
+      }, [invoke, sessionId])
+
+      React.useEffect(() => {
+        let live = true
+        invoke('imageProvider', { sessionId })
+          .then(value => {
+            if (!live) return
+            setProvider(value.provider)
+            setProviderStatus(value.status)
+          })
+          .catch(() => { if (live) setProvider(undefined) })
         return () => { live = false }
       }, [invoke, sessionId])
 
@@ -2739,7 +2763,8 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
         setBusy(true)
         setReport(undefined)
         try {
-          const payload={sessionId,folder,photos:targets,task:task.trim(),model}
+          const payload={sessionId,folder,photos:targets,task:task.trim(),model,
+            ...(provider===undefined?{}:{provider})}
           const result=batch
             ?await runBatch(invoke,payload,sources,detail.supportsRunSources===true&&!targets.some(n=>originals.has(n)))
             :await invoke('run',{...payload,base,sourceName:sourceName||selected})
@@ -2920,7 +2945,22 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
               h('textarea',{ref:field,rows:2,'aria-label':'Задание',value:task,disabled:busy,placeholder:'Выберите действие выше или опишите правку',
                 onChange:e=>setTask(e.target.value),onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}),
               h('div',{className:'line sendline'},
-                h('div',{className:'grow'},h(ModelPicker,{value:model,t,invoke,onPicked:setModel})),
+                h('div',{className:'grow'},
+                  h(ModelPicker,{value:model,t,invoke,onPicked:setModel}),
+                  h('button',{type:'button',disabled:busy,
+                    title:providerStatus?.available===false?t('panel.provider.unavailable'):t('panel.provider'),
+                    onClick:async()=>{
+                      if(provider===undefined)return
+                      const next=provider==='subscription'?'routerai':'subscription'
+                      try{
+                        const saved=await invoke('saveImageProvider',{sessionId,provider:next})
+                        setProvider(saved.provider)
+                        setProviderStatus(saved.status)
+                      }catch{}
+                    },
+                    style:{font:'inherit',fontSize:11,padding:'2px 0',cursor:'pointer',border:'none',background:'transparent',
+                      color:provider==='subscription'?(providerStatus?.available===false?T.quiet:T.text):T.faint}},
+                    provider==='subscription'?t('panel.provider.subscription'):t('panel.provider.routerai'))),
                 h('button',{type:'button',className:'submit',title:buttonText,disabled:busy||locked,onClick:needsTask?()=>field.current?.focus():send},buttonText))),
             error&&h('div',{role:'alert'},error),
             report&&h('div',{role:'status'},'Готово '+ (report.done?.length??0) +' из '+report.count+' · '+Number(report.total||0).toFixed(2)+' ₽',

@@ -123,9 +123,41 @@ cd festral
 | `apiKeyEnv` | `ROUTERAI_API_KEY` | имя переменной с ключом |
 | `defaultModel` | `google/gemini-2.5-flash-image` | модель очистки |
 | `ocrModel` | `google/gemini-3-flash-preview` | модель распознавания текста |
+| `imageProvider` | `routerai` | откуда брать картинки: `routerai` (платно, по ключу) или `subscription` (подписка Codex) |
+| `codexHome` | `~/.codex` | папка Codex, если на машине она другая |
+| `codexAuthFile` | `~/.codex/auth.json` | путь к авторизации Codex |
+| `codexImageURL` | `https://chatgpt.com/backend-api/codex` | адрес картинной ручки Codex |
+| `codexImageModel` | `gpt-image-2` | модель картинок по подписке |
 
 Ключ берётся из окружения, а при его отсутствии — из хранилища учётных данных DSH.
 В репозитории ключа нет и быть не должно.
+
+**Подписка Codex (бесплатно, без ключа RouterAI).** Если на машине установлен
+Codex Desktop или CLI и выполнен вход по подписке ChatGPT, Фестрал умеет
+генерировать и править картинки напрямую через ту же картинную ручку, без
+языковой модели и без денег RouterAI. Включить можно в панели объекта кнопкой
+провайдера или настройкой `imageProvider: subscription`.
+
+Пути на разных машинах (Windows и macOS) отличаются, поэтому их можно поменять
+без правки плагина:
+
+- агентом — инструментом `set_image_provider` (`authFile`, `codexHome`, `model`,
+  `baseURL`, `refreshURL`);
+- вручную — в `.фестрал/настройки.json` рабочей области:
+
+```json
+{
+  "provider": "subscription",
+  "authFile": "~/.codex/auth.json"
+}
+```
+
+Порядок: настройки рабочей области → строка плагина → окружение (`CODEX_HOME`,
+`CODEX_AUTH_FILE`, `CODEX_IMAGE_BASE`, `CODEX_IMAGE_MODEL`, `CODEX_CLIENT_ID`) →
+`~/.codex/auth.json`. Токен и refresh_token нигде не выводятся. Если access-токен
+истёк, `/oauth/token` обновит его по refresh_token и перезапишет `auth.json`.
+Лимиты подписки общие с Codex: при HTTP 429 Фестрал честно скажет «лимит
+подписочных картинок, повторите позже».
 
 ## Как устроено
 
@@ -179,6 +211,9 @@ cd festral
 | `panel_state` | что человек видит в панели сейчас: экран, объект, кадр, отметки |
 | `edit_frame` | редактор кадра: плашка, пометки, SVG; сохраняет копию и слои |
 | `read_frame_edit` | прочитать состояние редактора кадра (слои, копия, черновик) |
+| `generate_image` | сгенерировать картинку по подписке Codex в `готовые/` |
+| `image_provider_status` | проверить, видна ли подписка Codex: путь, модель, срок токена |
+| `set_image_provider` | задать путь к auth.json и адрес подписки в `.фестрал/настройки.json` |
 
 ## Границы этой версии
 

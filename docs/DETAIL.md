@@ -240,6 +240,20 @@ PNG из исходника (оригинал или выбранный вари
 `assets/demo/lesgafta-model.json` в пустом каталоге; в заполненный каталог
 демо не добавляется.
 
+Подписка Codex (сборка `ui-61`): `generateImage` (маршрут `generateImage`,
+инструмент `generate_image`) и `runAction`/`runMany` с `provider: subscription`
+ходят в `https://chatgpt.com/backend-api/codex/images/generations` и
+`/images/edits` с access-токеном из `~/.codex/auth.json` (или пути из настроек).
+Языковая модель не участвует, RouterAI не тратится. `imageProvider`
+и `saveImageProvider` читают и пишут `.фестрал/настройки.json` (`provider`,
+`codexHome`, `authFile`, `baseURL`, `model`, `refreshURL`, `clientId`);
+`image_provider_status` и `set_image_provider` — инструменты агента для смены
+путей без правки плагина. Истёкший токен обновляется через
+`https://auth.openai.com/oauth/token` по refresh_token, обновлённый `auth.json`
+пишется атомарно. На Windows путь по умолчанию `%USERPROFILE%/.codex/auth.json`,
+на macOS — `~/.codex/auth.json`; `~` раскрывается. При 429 возвращается
+`festral/image-rate-limit`, при отсутствии входа — `festral/no-codex-auth`.
+
 ## Инструменты агента
 
 `list_objects`, `create_object`, `add_photos`, `list_photos`, `clean_room`,
@@ -247,7 +261,8 @@ PNG из исходника (оригинал или выбранный вари
 `note_lesson`, `hub_photos`, `sort_hub`, `move_hub_photos`, `map_objects`,
 `set_object_coords`, `set_object_address`, `recognize_text`,
 `recognize_hub_text`, `search_texts`, `panel_state`, `edit_frame`,
-`read_frame_edit`. Полная методика разбора хаба —
+`read_frame_edit`, `generate_image`, `image_provider_status`,
+`set_image_provider`. Полная методика разбора хаба —
 в навыке `festral-hub` (`skills/festral-hub/SKILL.md`) и в
 `docs/МЕТОДИКА-ХАБА.md`.
 
@@ -271,8 +286,14 @@ PNG из исходника (оригинал или выбранный вари
 | `apiKeyEnv` | `ROUTERAI_API_KEY` | имя переменной с ключом |
 | `defaultModel` | `google/gemini-2.5-flash-image` | модель очистки |
 | `ocrModel` | `google/gemini-3-flash-preview` | модель распознавания текста |
+| `imageProvider` | `routerai` | `routerai` (по ключу) или `subscription` (подписка Codex) |
+| `codexHome` | `~/.codex` | папка Codex на этой машине |
+| `codexAuthFile` | `~/.codex/auth.json` | авторизация Codex |
+| `codexImageURL` | `https://chatgpt.com/backend-api/codex` | картинная ручка Codex |
+| `codexImageModel` | `gpt-image-2` | модель картинок по подписке |
 
 Ключ берётся из окружения, при отсутствии — из хранилища учётных данных DSH.
+Настройки рабочей области (`.фестрал/настройки.json`) важнее строки плагина.
 
 ## Границы этой версии
 
