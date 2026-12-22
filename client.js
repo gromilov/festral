@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-61'
+    const BUILD = 'ui-62'
 
     /**
      * Ловушка ошибок.
@@ -238,6 +238,9 @@ window.__ModuleLoader__.load({
         'editor.close': 'Закрыть редактор',
         'chat.collapse': 'Свернуть чат',
         'chat.expand': 'Развернуть чат',
+        'panel.select': 'Выбрать',
+        'panel.selectDone': 'Готово',
+        'panel.selectHint': 'Выбрать несколько кадров',
       },
       en: {
         'type.label': 'Festral',
@@ -406,6 +409,9 @@ window.__ModuleLoader__.load({
         'editor.close': 'Close editor',
         'chat.collapse': 'Collapse chat',
         'chat.expand': 'Expand chat',
+        'panel.select': 'Select',
+        'panel.selectDone': 'Done',
+        'panel.selectHint': 'Select several frames',
       },
     }
 
@@ -582,6 +588,21 @@ window.__ModuleLoader__.load({
           onMouseLeave: () => setHover(false),
         },
       }
+    }
+
+    /**
+     * Свёрнут ли чат объекта.
+     *
+     * Выбор хранится в браузере, а не в рабочей области: это привычка человека
+     * за этим экраном. Ошибку хранилища (приватный режим, старая оболочка)
+     * глотаем — тогда чат просто открыт по умолчанию.
+     */
+    const DESK_KEY = 'festral.object.chat-collapsed'
+    function readDeskCollapsed() {
+      try { return window.localStorage.getItem(DESK_KEY) === '1' } catch { return false }
+    }
+    function writeDeskCollapsed(collapsed) {
+      try { window.localStorage.setItem(DESK_KEY, collapsed ? '1' : '0') } catch { /* памяти нет */ }
     }
 
     /**
@@ -1800,7 +1821,10 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
     .fs13 .box17{width:min(360px,92%);padding:20px;background:var(--color-secondary-bg,#25292c);border-radius:16px;max-height:85%;overflow:auto}
     .fs13 .box17 button{background:var(--ft-hover,#383d41)}
     .fs13 .box17 .danger17{background:#f8bbb4;color:#421310}
-    .fs13 .rail .trash17{flex:none;top:0;z-index:2;color:var(--color-text,#c6cbcd);font-size:12px;position:sticky;background:var(--color-secondary-bg,#272b2e)}
+    .fs13 .rail .railtop{position:sticky;top:0;z-index:2;display:flex;flex-direction:column;gap:6px;flex:none;background:var(--base,#17191b);border-radius:8px}
+    .fs13 .rail .railtop button{flex:none;position:static;width:100%;font-size:12px;min-height:30px;padding:5px 7px;color:var(--color-text,#c6cbcd);background:var(--color-secondary-bg,#272b2e)}
+    .fs13 .rail .railtop .pick17[aria-pressed=true]{color:var(--color-bg,#102b25);background:var(--mint);font-weight:600}
+    @container fest (max-width:620px){.fs13 .picklabel{display:none}}
     @container fest (max-width:620px){.fs13 .viewer .versions img{width:62px;height:53px}.fs13 .viewer .versions button{min-width:66px;font-size:11px}.fs13 .layout{min-height:685px}}
     `
     const sources18=`
@@ -1946,7 +1970,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
         })||[]
         return same.length>1 ? base+' · '+name.split('.').pop().toUpperCase() : base
       }
-    function Thumb({sessionId,folder,photo,selected,checked,onSelect,onToggle,revision,busy}) {
+    function Thumb({sessionId,folder,photo,selected,checked,pickable,onSelect,onToggle,revision,busy}) {
       const source=sourceOf(photo)
       const caption=formatSource(photo,source)
       const {url}=usePhotoUrl(sessionId,folder,photo.name,source?'result':'original',revision,source||undefined)
@@ -1955,7 +1979,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
         h('button',{className:'photo',disabled:busy,title:'Кадр '+photo.id+' · '+caption,'aria-label':'Кадр '+photo.id,'aria-current':selected,onClick:()=>onSelect(photo.name)},
           url?h('img',{className:'thumb',src:url,alt:'Кадр '+photo.id}):h('span',{className:'thumb'}),
           h('span',{className:'foot'},photo.id,h('span',{className:'source19'},caption))),
-        h('button',{className:'tick',disabled:busy,title,'aria-label':title,'aria-pressed':checked,onClick:()=>onToggle(photo.name)},h(Icon,{name:checked?'check':'emptyBox',size:15})))
+        pickable&&h('button',{className:'tick',disabled:busy,title,'aria-label':title,'aria-pressed':checked,onClick:()=>onToggle(photo.name)},h(Icon,{name:checked?'check':'emptyBox',size:15})))
     }
 
     function SourceTile({sessionId,folder,photo,revision,name,caption,picked,pick,busy,remove}) {
@@ -2680,7 +2704,9 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
       const [ocrError, setOcrError] = React.useState(undefined)
       const [textOpenFor, setTextOpenFor] = React.useState(undefined)
       const [editorOpen, setEditorOpen] = React.useState(false)
-      const [deskOpen, setDeskOpen] = React.useState(true)
+      const [picking, setPicking] = React.useState(false)
+      const [deskOpen, setDeskOpenState] = React.useState(() => !readDeskCollapsed())
+      const setDeskOpen = (open) => { setDeskOpenState(open); writeDeskCollapsed(!open) }
       // Провайдер картинок: RouterAI (платно) или подписка Codex (без денег).
       // Настройка живёт в .фестрал/настройки.json и читается из службы.
       const [provider, setProvider] = React.useState(undefined)
@@ -2714,8 +2740,9 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
       const version=sourceName?'result':'original'
       const big=usePhotoUrl(sessionId,folder,selected??'',version,revision,sourceName||undefined)
       const [compare,setCompare]=React.useState(false)
-      // Отмеченные кадры образуют отдельную очередь даже при одной галочке.
-      const batch = checked.size > 0
+      // Обычно отправляется текущий кадр. Множественный выбор включается
+      // кнопкой в полоске кадров и собирает отмеченные в отдельную очередь.
+      const batch = picking
       const queue=batch?ordered.filter(p=>checked.has(p.name)):[]
       const targets=queue.map(p=>p.name)
       const sources=queue.map(p=>({photo:p.name,base:sourceOf(p)?'result':'original',sourceName:sourceOf(p)||p.name}))
@@ -2723,12 +2750,12 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
       const input=big
       const tag=name=>formatSource(current,name)
       const sourceLabel=sourceName?tag(sourceName):'Оригинал'
-      const locked=!batch||!targets.length||checked.size!==targets.length
+      const locked=batch?!targets.length||checked.size!==targets.length:!current
       const ids=current?.id
       const field=React.useRef(null)
       const label = batch ? 'Отправить · '+targets.length : 'Отправить'
       const needsTask=!task.trim()
-      const buttonText=busy?'В работе…':!targets.length?'Отметьте кадры':locked?'Проверьте отметки':needsTask?'Задать правку':label
+      const buttonText=busy?'В работе…':batch?(targets.length===0?'Отметьте кадры':locked?'Проверьте отметки':needsTask?'Задать правку':label):(!current?'Добавьте фото':needsTask?'Задать правку':label)
       const compact = {fontSize:12, padding:'6px 10px',borderRadius:8}
       const control = (text, click, active=false) => h('button',{type:'button', disabled:busy, onClick:click,
         style:ghost({...compact,background:active?T.text:T.surface,color:active?T.surface:T.text})},text)
@@ -2759,7 +2786,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
       }
 
       const send = async () => {
-        if (busy || locked || task.trim() === '' || targets.length === 0) return
+        if (busy || locked || task.trim() === '' || (batch ? targets.length === 0 : !current)) return
         setBusy(true)
         setReport(undefined)
         try {
@@ -2767,7 +2794,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
             ...(provider===undefined?{}:{provider})}
           const result=batch
             ?await runBatch(invoke,payload,sources,detail.supportsRunSources===true&&!targets.some(n=>originals.has(n)))
-            :await invoke('run',{...payload,base,sourceName:sourceName||selected})
+            :await invoke('run',{...payload,photos:[selected],base,sourceName:sourceName||selected})
           setReport(result)
           await load()
           setOriginals(previous=>{
@@ -2888,10 +2915,17 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
               h(PhotoUploader,{sessionId,folder,t,invoke,busy,setBusy,setError,onUploaded:async()=>{await load();setRevision(x=>x+1)}}),
               h(IconButton,{name:'folder',label:t('panel.openFolder'),onClick:async()=>{try{await invoke('openFolder',{sessionId,folder})}catch(e){setError(e.message)}}}),
               h(IconButton,{name:'refresh',label:t('panel.refresh'),onClick:load}))),
-          h('aside',{className:'rail','aria-label':'Кадры'},trash.length>0&&h('button',{className:'trash17',title:'Корзина',disabled:busy||batch,onClick:()=>setBin('list')},h(Icon,{name:'trash'}),trash.length),
-            
+          h('aside',{className:'rail','aria-label':'Кадры'},
+            (ordered.length>0||trash.length>0)&&h('div',{className:'railtop'},
+              ordered.length>0&&h('button',{type:'button',className:'pick17','aria-pressed':picking,disabled:busy,
+                title:picking?t('panel.selectDone'):t('panel.selectHint'),
+                'aria-label':picking?t('panel.selectDone'):t('panel.selectHint'),
+                onClick:()=>{if(picking)setChecked(new Set());setPicking(!picking)}},
+                h(Icon,{name:picking?'checkSquare':'selectAll',size:14}),
+                h('span',{className:'picklabel'},picking?t('panel.selectDone'):t('panel.select'))),
+              trash.length>0&&h('button',{type:'button',className:'trash17',title:'Корзина',disabled:busy||checked.size>0,onClick:()=>setBin('list')},h(Icon,{name:'trash'}),trash.length)),
             ordered.map(photo=>h(Thumb,{key:photo.name,sessionId,folder,revision,photo,busy,selected:selected===photo.name,
-              checked:checked.has(photo.name),onToggle:toggle,onSelect:name=>{if(!sourceOf(ordered.find(p=>p.name===name)))setCompare(false);setSelected(name);setReport(undefined);setError(undefined)}}))),
+              pickable:picking,checked:checked.has(photo.name),onToggle:toggle,onSelect:name=>{if(!sourceOf(ordered.find(p=>p.name===name)))setCompare(false);setSelected(name);setReport(undefined);setError(undefined)}}))),
           h('section',{className:'viewer'},
             frame,
             current&&h('div',{className:'sources18',key:current.name,'aria-label':'Источник обработки'},
@@ -2907,7 +2941,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
               : h(React.Fragment,null,
             h('div',{className:'line spread',role:'status'},
               h('button',{type:'button',className:'collapsedesk',title:t('chat.collapse'),'aria-label':t('chat.collapse'),onClick:()=>setDeskOpen(false)},h(Icon,{name:'expand',size:16})),
-              batch?h('div',{className:'target'},'В обработку · '+targets.length):
+              batch?h('div',{className:'target'},targets.length?'В обработку · '+targets.length:'Отметьте кадры'):
                 current?h('div',{className:'grow'},
                   h('div',{className:'target'},ids+' · '+sourceLabel),
                   input.failed&&h('small',null,'Не удалось загрузить источник')):h('div',null,'Добавьте фото'),
