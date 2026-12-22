@@ -26,7 +26,7 @@ window.__ModuleLoader__.load({
      * браузер держит старый бандл и лечится жёстким обновлением, а не кодом.
      * Без этой метки «у меня пусто» невозможно отличить от «у меня старый файл».
      */
-    const BUILD = 'ui-62'
+    const BUILD = 'ui-64'
 
     /**
      * Ловушка ошибок.
@@ -1905,9 +1905,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
 .fs13 .desk{grid-column:1/-1;min-width:0;background:var(--color-secondary-bg,#202326);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .fs13 .desk.collapsed{padding:0;background:transparent;align-self:start}
 .fs13 .deskstrip{display:flex;flex-direction:column;align-items:center;gap:8px;padding:4px 0}
-.fs13 .deskstrip .expanddesk,.fs13 .deskstrip .submit{min-height:34px;padding:6px 8px;font-size:12px}
-.fs13 .deskstrip .expanddesk{background:var(--color-secondary-bg,#202326)}
-.fs13 .deskstrip .submit{background:var(--mint);color:var(--color-bg,#132d26);font-weight:600}
+    .fs13 .deskstrip .expanddesk{min-height:34px;padding:6px 8px;font-size:12px;background:var(--color-secondary-bg,#202326)}
 @container fest (min-width:940px){.fs13 .layout.desk-collapsed{grid-template-columns:124px minmax(0,1fr) 54px}.fs13 .desk.collapsed{grid-column:3;justify-self:stretch}}
 @container fest (max-width:939px){.fs13 .desk.collapsed{grid-column:1/-1}.fs13 .deskstrip{flex-direction:row;justify-content:space-between;padding:2px 0}}
 .fs13 .tasks{display:flex;align-items:center;gap:6px;overflow-x:auto}
@@ -2936,8 +2934,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
           h('section',{className:'desk'+(deskOpen?'':' collapsed')},
             !deskOpen
               ? h('div',{className:'deskstrip'},
-                  h('button',{type:'button',className:'expanddesk',title:t('chat.expand'),'aria-label':t('chat.expand'),onClick:()=>setDeskOpen(true)},h(Icon,{name:'collapse',size:16})),
-                  h('button',{type:'button',className:'submit',title:buttonText,disabled:busy||locked,onClick:needsTask?()=>{setDeskOpen(true);field.current?.focus()}:send},busy?'…':(targets.length?t('panel.send')+' · '+targets.length:t('panel.send'))))
+                  h('button',{type:'button',className:'expanddesk',title:t('chat.expand'),'aria-label':t('chat.expand'),onClick:()=>setDeskOpen(true)},h(Icon,{name:'collapse',size:16})))
               : h(React.Fragment,null,
             h('div',{className:'line spread',role:'status'},
               h('button',{type:'button',className:'collapsedesk',title:t('chat.collapse'),'aria-label':t('chat.collapse'),onClick:()=>setDeskOpen(false)},h(Icon,{name:'expand',size:16})),
@@ -2980,7 +2977,7 @@ var ProjectWorld=(()=>{var Uh=Object.defineProperty;var U9=Object.getOwnProperty
                 onChange:e=>setTask(e.target.value),onKeyDown:e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}),
               h('div',{className:'line sendline'},
                 h('div',{className:'grow'},
-                  h(ModelPicker,{value:model,t,invoke,onPicked:setModel}),
+                  provider!=='subscription'&&h(ModelPicker,{value:model,t,invoke,onPicked:setModel}),
                   h('button',{type:'button',disabled:busy,
                     title:providerStatus?.available===false?t('panel.provider.unavailable'):t('panel.provider'),
                     onClick:async()=>{

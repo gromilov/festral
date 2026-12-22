@@ -3160,9 +3160,10 @@ export class FestralService {
         signal: AbortSignal.timeout(45000),
       })
     } catch (error) {
+      const reason = error?.cause?.code ?? error?.cause?.message
       throw new FestralError(
         'festral/codex-refresh-failed',
-        `Не удалось обновить токен Codex (${error.message}).`,
+        `Не удалось обновить токен Codex (${error.message}${reason ? ': ' + reason : ''}).`,
       )
     }
     const raw = await response.text()
@@ -3242,7 +3243,11 @@ export class FestralService {
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
         throw new FestralError('festral/image-timeout', 'Генерация изображения не уложилась в 3 минуты.')
       }
-      throw new FestralError('festral/image-failed', `Генерация изображения: ${error.message}`)
+      const reason = error?.cause?.code ?? error?.cause?.message
+      throw new FestralError(
+        'festral/image-failed',
+        `Генерация изображения: ${error.message}${reason ? ' (' + reason + ')' : ''}`,
+      )
     }
     const raw = await response.text()
     if (response.status === 429) {
