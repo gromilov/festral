@@ -1,3 +1,4 @@
+import {tram} from './tram.js'
 import {winter} from '../walk/winter.js'
 import {rad,local} from './model.js'
 
@@ -57,9 +58,10 @@ export function landscape(ctx,model,current){
   const fog=scene.fog
   const night=new T.Color(0x374865),day=new T.Color(0xb7cbe1)
 
+  const train=model.street?tram(T,root,model):null
   let lastCamera
   return {
-    point(x,y){
+    train,point(x,y){
       if(!lastCamera)return null
       const ray=new T.Raycaster()
       ray.setFromCamera(new T.Vector2(x*2-1,1-y*2),lastCamera)
@@ -68,9 +70,10 @@ export function landscape(ctx,model,current){
     },
     update({camera,light}){
       lastCamera=camera
+      train?.update(light,current().walking)
       const {selected:m,mode}=current()
       const street=mode==='walk'
-      const framed=m && !m.model.plan && mode!=='all' && m.model.kind==='house'
+      const framed=!model.street && m && !m.model.plan && mode!=='all' && m.model.kind==='house'
       const group=effect.group
       group.visible=!!framed
       if(framed){
@@ -95,13 +98,9 @@ export function landscape(ctx,model,current){
       effect.dome.visible=!!(street&&framed)
     },
     dispose(){
-      effect.dispose()
+      train?.dispose();effect.dispose()
       root.traverse(m=>{m.geometry?.dispose();m.material?.dispose()})
       scene.remove(root)
     }
   }
 }
-
-
-
-

@@ -181,6 +181,7 @@
   cursor: default;
 }
 .atelier .float {
+  max-width:calc(100% - 24px);flex-wrap:wrap;
   position: absolute;
   top: 12px;
   left: 12px;

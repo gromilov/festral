@@ -26,3 +26,13 @@ label{display:flex;align-items:center;justify-content:space-between;margin:9px 0
 .placing #pins,.placing #tools,.placing #hint{display:none}.placing canvas{cursor:crosshair}
 #placeHint{color:#bbceda;font-size:13px}
 @container(max-width:540px){#place{max-height:60%}.top{justify-content:space-between}.tabs{margin-right:0}#new{font-size:13px}.top .tabs{flex:1;justify-content:space-around}.top{justify-content:flex-start}.top #newPlan{margin-left:auto}.top #map{margin-right:auto}.top .tabs{flex-basis:calc(100% - 50px)}}
+
+.pin[data-study=true]:not(.hot){background:#92562d;color:#fff4d5} #tour{background:#ffcf8d;color:#382611;font-weight:600}
+
+#tram{background:#a1372e;color:#fff4d8;font-weight:600}
+#ride{position:absolute;z-index:5;left:50%;transform:translateX(-50%);bottom:14px;max-width:96%;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:max-content;background:#132431ed;border-radius:15px;padding:8px;box-shadow:0 6px 24px #10162444}
+#rideName{font-size:13px;color:#ffe1a4;padding:0 10px}
+#ride button{font-size:13px;padding:8px 10px}#interior{background:#a2e4ce;color:#122a29}
+@container(max-width:680px){#rideName{width:100%;text-align:center}#ride button{padding:7px}}
+#pins .leader{position:absolute;height:1px;background:#385460b0;transform-origin:left center}
+#pins .pin.number{padding:1px 5px;line-height:16px;min-height:0;transform:translate(-50%,-50%);font-size:11px}

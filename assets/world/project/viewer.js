@@ -1,15 +1,20 @@
+import {ride} from './ride.js'
+import {streetscape,yards} from './lanes.js'
+import {pathFor} from './street.js'
 import {bounds,area,edges,dist,mix} from './plan.js'
 import {createWorld} from '../src/core.js'
-import {site,item,rad,clamp,local,free,eyeHeight} from './model.js'
+import {site,item,rad,clamp,local,free,walkStep} from './model.js'
 import {landscape} from './landscape.js'
 import {sample,end} from '../walk/path.js'
 
 export function viewer(canvas,model,events,signal){
   const {sites,ground}=model
   let selected=sites.find(m=>m.home)||sites[0],mode='all',view,light=1,drag,auto=null,raf=0,prev=0,step=0
+  const path=model.street?pathFor(model.geo):null
   const keys=new Set()
   let land,explicitLight=false
-  const engine=createWorld({canvas,builders:{site},shadows:false,environment:ctx=>(land=landscape(ctx,model,()=>({mode,selected})))})
+  const engine=createWorld({canvas,builders:{site,yards},shadows:false,environment:ctx=>(land=landscape(ctx,model,()=>({mode,selected,walking:auto!==null})))})
+  const trip=land.train?ride(land.train,events.riding):null
   const run=engine.dispatch
   const size=()=>[Math.max(canvas.clientWidth,1),Math.max(canvas.clientHeight,1)]
   const ratio=()=>size()[0]/size()[1]
@@ -64,7 +69,7 @@ export function viewer(canvas,model,events,signal){
     labels()
   }
   function reset(){
-    auto=null;step=0;keys.clear();events.play(false)
+    trip?.finish();auto=null;step=0;keys.clear();events.play(false)
   }
   function goto(next,m=selected){
     if(!m)return
@@ -84,7 +89,16 @@ export function viewer(canvas,model,events,signal){
     if(mode!=='walk')return
     if(mode==='walk'){
       const m=selected,p=m.model
-      if(auto!==null){
+      if(trip?.active)trip.advance(dt,view)
+      else if(auto!==null){
+        if(path){
+          auto=Math.min(path.total,auto+dt*5.2)
+          const {x,z,yaw,pitch}=path.sample(auto)
+          if(!free(sites,x,z)){reset();events.warn('На маршруте появилась постройка. Продолжайте вручную.');draw();raf=requestAnimationFrame(tick);return}
+          view.target=[x,ground(x,z)+1.72,z]
+          view.pitch=pitch;view.yaw=yaw
+          if(auto===path.total){reset();selected=sites.find(m=>m.home)||selected;events.change(mode,selected)}
+        }else{
         auto=Math.min(end,auto+dt)
         const s=sample(auto),[x,z]=local(m,s.x,s.z+p.d/2)
         if(free(sites,x,z)){
@@ -92,6 +106,7 @@ export function viewer(canvas,model,events,signal){
           view.pitch=s.pitch+(p.h-3.25)*6*clamp(Math.min((auto-16)/3,(26-auto)/4),0,1);view.yaw=s.yaw-p.yaw
         }else{reset();events.warn('На пути объект проекта. Продолжайте вручную.')}
         if(auto===end)reset()
+        }
       }else{
         const down=k=>keys.has(k)?1:0
         view.yaw+=dt*78*(down('ArrowRight')-down('ArrowLeft'))
@@ -101,9 +116,17 @@ export function viewer(canvas,model,events,signal){
           const a=view.yaw*rad,s=dt*(keys.has('ShiftLeft')?6:2.85)/Math.max(1,Math.hypot(forward,right))
           let [x,,z]=view.target
           const nx=x+s*(forward*Math.sin(a)+right*Math.cos(a)),nz=z+s*(right*Math.sin(a)-forward*Math.cos(a))
-          if(free(sites,nx,z))x=nx
-          if(free(sites,x,nz))z=nz
-          view.target=[x,eyeHeight(sites,ground,x,z),z]
+          const n=Math.max(1,Math.ceil(Math.hypot(nx-x,nz-z)/.075))
+          for(let j=0;j<n;j++){
+            const start=view.target
+            const u=start[0]+(nx-x)/n,v=start[2]+(nz-z)/n
+            const next=walkStep(sites,ground,start,u,v)
+            if(next!==start)view.target=next
+            else{
+              const slide=walkStep(sites,ground,start,u,start[2])
+              view.target=walkStep(sites,ground,slide,slide[0],v)
+            }
+          }
         }
       }
     }
@@ -124,7 +147,7 @@ export function viewer(canvas,model,events,signal){
   listen(canvas,'pointerdown',e=>{
     if(!e.isPrimary)return
     canvas.focus({preventScroll:true})
-    reset();canvas.setPointerCapture(e.pointerId)
+    if(!trip?.active)reset();canvas.setPointerCapture(e.pointerId)
     drag={x:e.clientX,y:e.clientY,id:e.pointerId,v:structuredClone(view),rotate:e.shiftKey||e.button===2}
   })
   listen(canvas,'contextmenu',e=>e.preventDefault())
@@ -133,6 +156,7 @@ export function viewer(canvas,model,events,signal){
     const x=e.clientX-drag.x,y=e.clientY-drag.y,v=drag.v
     if(!drag.moved&&Math.hypot(x,y)<4)return
     drag.moved=true
+    if(trip?.active){trip.look(x,y);drag.x=e.clientX;drag.y=e.clientY;return}
     if(mode==='all'&&!drag.rotate){
       const s=v.span/size()[1],a=v.yaw*rad,u=y/Math.sin(v.pitch*rad)
       view.target=[v.target[0]-s*(x*Math.cos(a)+u*Math.sin(a)),v.target[1],v.target[2]+s*(x*Math.sin(a)-u*Math.cos(a))]
@@ -145,7 +169,7 @@ export function viewer(canvas,model,events,signal){
   listen(canvas,'pointerup',e=>{
     if(!drag||drag.id!==e.pointerId)return
     const tap=!drag.moved;drag=null
-    if(!tap)return
+    if(!tap||trip?.active)return
     const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height
     if(x<0||y<0||x>1||y>1)return
     if(mode==='all' && events.placing() && events.place(land.point(x,y),x,y))return
@@ -164,6 +188,7 @@ export function viewer(canvas,model,events,signal){
   }
   listen(canvas,'wheel',e=>{e.preventDefault();zoom(Math.exp(e.deltaY*.001))})
   listen(canvas,'keydown',e=>{
+    if(trip?.active){if(e.code==='Escape')trip.exit(view);return}
     if(e.code==='Escape'){goto(mode==='walk'?'house':'all');return}
     if(mode==='walk'&&/^(Key[WASD]|Arrow(Left|Right|Up|Down)|ShiftLeft)$/.test(e.code)){
       e.preventDefault();auto=null;events.play(false);keys.add(e.code)
@@ -171,15 +196,38 @@ export function viewer(canvas,model,events,signal){
   })
   listen(canvas,'keyup',e=>keys.delete(e.code))
   listen(canvas,'blur',()=>keys.clear())
-  listen(window,'blur',reset)
+  listen(window,'blur',()=>{if(trip?.active)trip.exit(view);else reset()})
   const observer=new ResizeObserver(resize)
-  const dispose=()=>{observer.disconnect();cancelAnimationFrame(raf);engine.dispose()}
+  const dispose=()=>{trip?.finish();observer.disconnect();cancelAnimationFrame(raf);engine.dispose()}
   signal.addEventListener('abort',dispose,{once:true})
   resize()
-  run({op:'load',world:{version:1,objects:sites.map(item),light}})
+  const objects=sites.map(item)
+  const fences=path&&streetscape(model)
+  if(fences?.params.gates.length)objects.push(fences)
+  run({op:'load',world:{version:1,objects,light}})
   observer.observe(canvas)
   return {
     goto,zoom,
+    tram:key=>{
+      if(!trip)return
+      if(key==='tram'){
+       if(trip.active){trip.exit(view);return}
+       explicitLight=true
+       goto('walk',sites.find(m=>m.home)||sites[0])
+       if(mode!=='walk')return
+       trip.start();canvas.focus({preventScroll:true})
+      }else if(key==='exitRide'){trip.exit(view);canvas.focus({preventScroll:true});return}
+      else try{trip.action(key)}catch(e){events.warn('Не удалось включить звук')}
+      trip.advance(0,view);draw()
+    },
+    tour:()=>{
+     if(!path)return
+     if(auto!==null){reset();return}
+     explicitLight=true
+     goto('walk',sites[0])
+     if(mode!=='walk')return
+     auto=0;events.play(true);canvas.focus({preventScroll:true})
+    },
     step:n=>{reset();step=n;canvas.focus({preventScroll:true})},
     light:()=>{explicitLight=true;light=light===1?.13:1;run({op:'light',value:light});return light},
     play:()=>{auto=auto===null?0:null;events.play(auto!==null);canvas.focus({preventScroll:true})},

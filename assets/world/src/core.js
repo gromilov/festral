@@ -32,7 +32,9 @@ export function createWorld({
     listeners = new Set(),
     geom = new T.BoxGeometry(),
     mat = new T.MeshStandardMaterial({ roughness: 0.92 }),
-    lamp = new T.MeshBasicMaterial();
+    lamp = new T.MeshBasicMaterial(),
+    glass = new T.MeshStandardMaterial({ transparent: true, opacity: 0.21, depthWrite: false, roughness: 0.15 });
+  const pointPool = [];
   const sun = new T.DirectionalLight(0xffe6c6),
     sky = new T.HemisphereLight(0xffffff, 0xb6b8ca);
   scene.add(sun, sun.target, sky);
@@ -110,7 +112,39 @@ export function createWorld({
     sky.color.set(0x9bbbf9).lerp(new T.Color(0xfffaff), light);
     effects?.update?.({ camera, light });
     scene.updateMatrixWorld(true);
+    // In orbit, favour the rooms behind the visible facade.
+    updatePointLights(view.mode === "walk" ? camera.position : t.clone().addScaledVector(camera.position.clone().sub(t).normalize(), Math.min(7,H*.64)));
     renderer?.render(scene, camera);
+  }
+  function updatePointLights(origin) {
+    const nearest = [];
+    for (const node of nodes.values()) {
+      if (!node.group.visible) continue;
+      for (const source of node.lights) {
+        const position = source.position.clone().applyMatrix4(node.group.matrixWorld);
+        const distanceSq = position.distanceToSquared(origin);
+        let i = nearest.findIndex(p => p.distanceSq > distanceSq);
+        if (i < 0) i = nearest.length;
+        if (i < 6) {
+          nearest.splice(i, 0, { source, position, distanceSq });
+          if (nearest.length > 6) nearest.pop();
+        }
+      }
+    }
+    while (pointPool.length < nearest.length) {
+      const point = new T.PointLight();
+      scene.add(point);
+      pointPool.push(point);
+    }
+    pointPool.forEach((point, i) => {
+      const entry = nearest[i];
+      point.visible = !!entry;
+      if (!entry) return;
+      point.position.copy(entry.position);
+      point.color.set(entry.source.color);
+      point.intensity = entry.source.intensity * (1 + (1 - light) * 1.65);
+      point.distance = entry.source.distance;
+    });
   }
   function build(raw) {
     const item = copy(raw);
@@ -129,7 +163,8 @@ export function createWorld({
         num(item.yaw),
       "Invalid transform, layer or params",
     );
-    const sets = [[], []],
+    const sets = [[], [], []],
+      lights = [],
       group = new T.Group();
     group.position.set(...item.position);
     group.rotation.y = item.yaw * rad;
@@ -153,8 +188,8 @@ export function createWorld({
         "Invalid box",
       );
       check(part === null || key(part), "Invalid part");
-      check(sets[0].length + sets[1].length < 20000, "Too many primitives");
-      sets[lit ? 1 : 0].push({
+      check(sets.reduce((n, set) => n + set.length, 0) < 20000, "Too many primitives");
+      sets[lit === "glass" ? 2 : lit ? 1 : 0].push({
         matrix: new T.Matrix4().compose(
           new T.Vector3(x, y, z),
           new T.Quaternion().setFromEuler(new T.Euler(rx, ry, rz,"YXZ")),
@@ -164,20 +199,27 @@ export function createWorld({
         part,
       });
     }
+    box.light = (x, y, z, c, intensity, distance) => {
+      check([x,y,z].every(num) && (color(c) || (num(c) && c >= 0 && c <= 0xffffff)) &&
+        num(intensity) && intensity >= 0 && num(distance) && distance > 0, "Invalid point light");
+      lights.push({ position: new T.Vector3(x,y,z), color: c, intensity, distance });
+    };
     const slabs=[]
-    box.slab=(points,y,depth,c)=>{
+    box.slab=(points,y,depth,c,hole)=>{
       check(Array.isArray(points)&&points.length>=3&&points.every(q=>Array.isArray(q)&&q.length===2&&q.every(num))&&num(y)&&num(depth)&&depth>0&&color(c),"Invalid slab")
-      slabs.push({points,y,depth,c})
+      check(hole == null || (Array.isArray(hole) && hole.length >= 3 && hole.every(q => Array.isArray(q) && q.length === 2 && q.every(num))), "Invalid slab hole");
+      slabs.push({points,y,depth,c,hole})
     }
     box.faces=(points,c)=>{
       check(Array.isArray(points)&&points.length%3===0&&points.every(vec)&&color(c),"Invalid triangles")
       slabs.push({faces:points,y:0,c})
     }
     plugins.get(item.type)(copy(item.params), box);
-    for(const {points,y,depth,c,faces} of slabs){
+    for(const {points,y,depth,c,faces,hole} of slabs){
       let geometry
       if(faces){geometry=new T.BufferGeometry();geometry.setAttribute("position",new T.Float32BufferAttribute(faces.flat(),3));geometry.computeVertexNormals()}else{
       const shape=new T.Shape(points.map(([x,z])=>new T.Vector2(x,-z)))
+      if(hole) shape.holes.push(new T.Path(hole.map(([x,z])=>new T.Vector2(x,-z))));
       geometry=new T.ExtrudeGeometry(shape,{depth,bevelEnabled:false}).rotateX(-Math.PI/2)}
       const mesh=new T.InstancedMesh(geometry,mat,1)
       mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(0,y,0))
@@ -187,12 +229,12 @@ export function createWorld({
       group.add(mesh)
     }
     check(
-      slabs.length || sets.some((s) => s.length),
+      slabs.length || lights.length || sets.some((s) => s.length),
       "Empty object",
     );
     sets.forEach((list, k) => {
       if (!list.length) return;
-      const mesh = new T.InstancedMesh(geom, k ? lamp : mat, list.length);
+      const mesh = new T.InstancedMesh(geom, k === 2 ? glass : k === 1 ? lamp : mat, list.length);
       mesh.castShadow = mesh.receiveShadow = !k;
       mesh.userData = { id: item.id, parts: list.map((p) => p.part) };
       list.forEach((p, i) => {
@@ -202,7 +244,7 @@ export function createWorld({
       mesh.computeBoundingBox();
       group.add(mesh);
     });
-    return { item, group };
+    return { item, group, lights };
   }
   function release(node) {
     scene.remove(node.group);
@@ -385,6 +427,8 @@ export function createWorld({
       geom.dispose();
       mat.dispose();
       lamp.dispose();
+      glass.dispose();
+      for (const point of pointPool) { scene.remove(point); point.dispose(); }
       sun.shadow.dispose();
       effects?.dispose?.();
       renderer?.dispose();

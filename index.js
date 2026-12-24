@@ -2019,7 +2019,7 @@ export class FestralService {
         throw Error('Некорректная сетка')
       terrain = {...d,roads:d.roads||[]}
     } catch(e) { if(e.code!=='ENOENT') warnings.push('Проверьте .фестрал/рельеф.json') }
-    return {...data,terrain,warnings,planVersion:1}
+    return {...data,terrain,warnings,planVersion:1,heritageVersion:1,interiorVersion:1,mixedVersion:1,classicVersion:1,furnitureVersion:1,eveningVersion:1}
   }
 
   async saveWorldModel(sessionId, folder, model) {

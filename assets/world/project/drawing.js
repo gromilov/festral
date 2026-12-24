@@ -110,6 +110,17 @@ export function sheet(canvas) {
       g.closePath()
       g.fillStyle = '#ffffffde'
       g.fill()
+      if (p.stair) {
+        const { x: X, z: Z, w, run } = p.stair
+        const a = X - w / 2,
+          b = X + w / 2,
+          end = Z - run
+        const n = Math.max(2, Math.round(run / 0.28))
+        for (let j = 0; j <= n; j++) line([a, Z - (run * j) / n], [b, Z - (run * j) / n], '#ad8967', 1)
+        for (const v of [a, b]) line([v, Z], [v, end], '#845238', 2)
+        line([X, Z - 0.18], [X, end + 0.22], green, 2)
+        for (const s of [-1, 1]) line([X, end + 0.22], [X + s * 0.21, end + 0.62], green, 2)
+      }
       const walls = edges(p),
         sys = systems[p.system],
         thickness = (i) => Math.max(4, k * (i < p.outline.length ? sys.outer : sys.inner))
@@ -168,8 +179,7 @@ export function sheet(canvas) {
       if (cached !== p) {
         cached = p
         labels = rooms(p)
-        if (Math.abs(labels.reduce((s, r) => s + r.size, 0) - Math.abs(area(p.outline))) > 0.001)
-          labels = []
+        if (Math.abs(labels.reduce((s, r) => s + r.size, 0) - Math.abs(area(p.outline))) > 0.001) labels = []
       }
       g.fillStyle = '#54737b'
       for (const { size, center, clearance } of labels)

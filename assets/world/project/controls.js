@@ -52,7 +52,7 @@ export function controls(tools, systems) {
  </nav>
  <div class="views">
  <section><canvas aria-label="План в метрах"></canvas><div class="float">${btn('out', 'minus', 'Отдалить план')}${btn('in', 'plus', 'Приблизить план')}${btn('fit', 'fit', 'Вписать план')}</div></section>
- <section><canvas aria-label="Объёмная модель"></canvas><div class="float"><button data-mode="cut">Срез</button><button data-mode="whole">Дом</button><button id="front">Фасад</button><button data-mode="structure">Конструкция</button>${btn('isometric', 'reset', 'Вернуть ракурс')}</div></section>
+ <section><canvas aria-label="Объёмная модель"></canvas><div class="float"><button data-mode="cut">Срез</button><button data-mode="upper" hidden>2 этаж</button><button data-mode="whole">Дом</button><button id="front">Фасад</button><button data-mode="structure">Конструкция</button><button id="work" hidden>За столом</button><button id="cat" hidden>У окна</button><select id="visit" aria-label="Заглянуть" hidden></select><button id="evening" aria-pressed="false">Сумерки</button>${btn('isometric', 'reset', 'Вернуть ракурс')}</div></section>
  </div>
  <footer><div class="props"></div><div class="msg" role="status"></div></footer>
  <aside hidden aria-label="Параметры здания"><div class="bar"><strong>Параметры здания</strong>${btn('closeOptions', 'close', 'Закрыть параметры')}</div>
@@ -61,8 +61,8 @@ export function controls(tools, systems) {
  <label>Стены<select id="system">${Object.entries(systems)
    .map(([id, s]) => '<option value="' + id + '">' + s.name + '</option>')
    .join('')}</select></label>
- <label>Фасад<select id="finish"><option value="">Гладкий фасад</option><option value="timber">Доска и наличники</option></select></label>
- <div class="foot"></div>
+ <label>Фасад<select id="finish"><option value="">Гладкий фасад</option><option value="timber">Доска и наличники</option><option value="heritage">Резной фронтон</option><option value="classic">Доска и фигурные наличники</option><option value="merchant">Кирпич и дерево</option></select></label>
+ <div class="decor"></div><div class="indoor"></div><button id="stairs">Добавить лестницу</button><div class="foot"></div>
 <button id="restorePlan" hidden>Открыть черновик</button>
 <button id="importPlan">Открыть план из файла</button><input hidden type="file" id="planFile" accept=".json,application/json">
 <button id="exportPlan">Скачать план JSON</button><button id="clearOpenings">Убрать все окна и двери</button></aside>

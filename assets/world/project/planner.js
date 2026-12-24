@@ -1,3 +1,6 @@
+import { views } from './evening.js'
+import { names } from './furniture.js'
+import { roofParts } from './heritage.js'
 import { shiftWall, resizeWall, splitWall, moveJoint } from './wall-edit.js'
 import { elementMenu } from './element-menu.js'
 import { controls } from './controls.js'
@@ -8,6 +11,7 @@ import { systems } from './systems.js'
 import {
   normalizePlanModel,
   starter,
+  bounds,
   area,
   edges,
   nearest,
@@ -17,14 +21,8 @@ import {
 } from './plan.js'
 
 const tools = {
-  select: [
-    'Выбор',
-    'Тяните стену или угол. Двойной щелчок по стене добавит точку, правый откроет меню.',
-  ],
-  outline: [
-    'Контур',
-    'Укажите углы и замкните контур по первой точке. Новый контур заменит стены и проёмы.',
-  ],
+  select: ['Выбор', 'Тяните стену или угол. Двойной щелчок по стене добавит точку, правый откроет меню.'],
+  outline: ['Контур', 'Укажите углы и замкните контур по первой точке. Новый контур заменит стены и проёмы.'],
   annex: ['Пристройка', 'Укажите центр на наружной стене. Проёмы этой части переедут на новый фасад.'],
   partition: ['Перегородка', 'Укажите начало и конец стены. Концы притягиваются к стенам.'],
   window: ['Окно', 'Ставьте окна по одному. Для изменения размеров нажмите «Выбор» и укажите окно.'],
@@ -50,7 +48,8 @@ export function planner(parent, item, api) {
     $('.msg').textContent = s
     $('.msg').classList.toggle('bad', bad)
   }
-  let volume
+  let objectIndex = 0,
+    volume
   try {
     volume = preview(
       $('section+section canvas'),
@@ -60,6 +59,8 @@ export function planner(parent, item, api) {
         choose('select', sel)
       },
       () => {
+        id('visit').value = ''
+        for (const key of ['cat', 'work']) id(key).setAttribute('aria-pressed', 'false')
         if (front) {
           front = false
           id('front').setAttribute('aria-pressed', 'false')
@@ -71,7 +72,10 @@ export function planner(parent, item, api) {
   } catch (e) {
     $('section+section').textContent = '3D недоступно · ' + e.message
   }
-  let mode = 'cut',
+  let mode =
+      ['heritage', 'merchant', 'classic'].includes(model.plan.finish) && model.plan.type === 'house'
+        ? 'whole'
+        : 'cut',
     tool = 'select',
     selection,
     hover,
@@ -132,7 +136,7 @@ export function planner(parent, item, api) {
   const previewCanvas = $('section+section canvas')
   function proposal(p, r, kind = tool) {
     const door = kind === 'door',
-      wood = p.finish === 'timber'
+      wood = !!p.finish
     return {
       wall: r.wall,
       at: Math.round(r.at * 20) / 20,
@@ -202,8 +206,7 @@ export function planner(parent, item, api) {
     input.value = type === 'number' ? +value.toFixed(3) : value
     input.onchange = () => {
       if (type === 'number' && input.value && +input.value === +value.toFixed(3)) return
-      if (!input.value || fn(type === 'number' ? +input.value : input.value) === false)
-        input.value = value
+      if (!input.value || fn(type === 'number' ? +input.value : input.value) === false) input.value = value
     }
     wrap.append(input)
     row.append(wrap)
@@ -226,6 +229,7 @@ export function planner(parent, item, api) {
       n = p.outline.length,
       sys = systems[p.system],
       flat = p.type === 'flat'
+    if (mode === 'upper' && model.levels < 2) mode = 'cut'
     if (flat && mode === 'whole') {
       mode = 'cut'
       front = false
@@ -235,15 +239,46 @@ export function planner(parent, item, api) {
     id('front').setAttribute('aria-pressed', String(front))
     id('finish').value = p.finish || ''
     id('front').hidden = flat
+    for (const kind of ['work', 'cat']) {
+      const f = p.furniture?.find((v) => v.kind === kind && v.floor < model.levels)
+      id(kind).setAttribute('aria-pressed', 'false')
+      id(kind).hidden = !f
+      id(kind).onclick = () => {
+        front = false
+        mode = 'whole'
+        refresh()
+        volume?.visit(f)
+        el.querySelector('[data-mode=whole]').setAttribute('aria-pressed', 'false')
+        id(kind).setAttribute('aria-pressed', 'true')
+      }
+    }
+    const visit = id('visit')
+    visit.replaceChildren(new Option('Заглянуть…', ''))
+    p.furniture?.forEach((f, i) => {
+      if (Object.hasOwn(views, f.kind) && f.floor < model.levels) visit.add(new Option(views[f.kind][0], i))
+    })
+    visit.hidden = visit.length === 1
+    visit.onchange = () => {
+      if (!visit.value) return id('isometric').click()
+      const i = +visit.value
+      front = false
+      mode = 'whole'
+      refresh()
+      visit.value = i
+      volume?.visit(p.furniture[i])
+      el.querySelector('[data-mode=whole]').setAttribute('aria-pressed', 'false')
+    }
     id('clearOpenings').disabled = !p.openings.length
     id('system').value = p.system
+    id('system').parentElement.hidden = p.finish === 'merchant'
     id('type').value = p.type
     id('undo').disabled = !history.length && !draft.points.length
     id('redo').disabled = !future.length
     for (const b of el.querySelectorAll('[data-tool]'))
       b.setAttribute('aria-pressed', b.dataset.tool === tool)
     for (const b of el.querySelectorAll('[data-mode]')) {
-      b.hidden = flat && b.dataset.mode === 'whole'
+      b.hidden = (flat && b.dataset.mode === 'whole') || (b.dataset.mode === 'upper' && model.levels < 2)
+      if (b.dataset.mode === 'cut') b.textContent = model.levels > 1 ? '1 этаж' : 'Срез'
       b.setAttribute('aria-pressed', !front && b.dataset.mode === mode)
     }
     const row = $('.props'),
@@ -273,6 +308,12 @@ export function planner(parent, item, api) {
         if (k === 'sill' && o.kind === 'door') continue
         field(row, label, o[k], (v) => change((q) => (q.openings[i][k] = v)))
       }
+      if (o.kind === 'window' && o.wall < n && p.finish === 'merchant') {
+        const button = document.createElement('button')
+        button.textContent = o.upperPlain ? 'Верх · цельное' : 'Верх · со створками'
+        button.onclick = () => change((q) => (q.openings[i].upperPlain = !o.upperPlain))
+        row.append(button)
+      }
       removable = true
     } else if (type === 'vertex' || type === 'end') {
       const q = type === 'vertex' ? p.outline[i] : p.partitions[i][selection.key]
@@ -293,10 +334,7 @@ export function planner(parent, item, api) {
       row.classList.add('wall')
       const title = document.createElement('b')
       title.textContent =
-        (i < n ? 'Стена' : 'Перегородка') +
-        ' · ' +
-        Math.round((i < n ? sys.outer : sys.inner) * 1000) +
-        ' мм'
+        (i < n ? 'Стена' : 'Перегородка') + ' · ' + Math.round((i < n ? sys.outer : sys.inner) * 1000) + ' мм'
       row.append(title)
       field(row, 'Длина, м', dist(a, b), (v) => change((s) => resizeWall(s, i, v)))
       removable = i >= n
@@ -345,8 +383,134 @@ export function planner(parent, item, api) {
         key === 'paint' ? 'color' : 'number',
       )
     }
+    const interior = $('.indoor')
+    interior.replaceChildren()
+    field(interior, 'Свет в комнатах, %', p.lighting ?? 0, (v) => change((q) => (q.lighting = v)))
+    const lightButton = document.createElement('button')
+    lightButton.textContent = p.lampOnly ? 'Включить потолочный свет' : 'Оставить только лампы'
+    lightButton.onclick = () => change((q) => (q.lampOnly = !q.lampOnly))
+    interior.append(lightButton)
+    const group = document.createElement('div')
+    group.className = 'objects'
+    interior.append(group)
+    const list = p.furniture || []
+    objectIndex = Math.max(0, Math.min(objectIndex, list.length - 1))
+    const select = document.createElement('select')
+    select.setAttribute('aria-label', 'Мебель')
+    list.forEach((v, i) =>
+      select.add(new Option(v.floor + 1 + ' эт. · ' + names[v.kind] + ' · ' + (i + 1), i)),
+    )
+    select.value = objectIndex
+    select.onchange = () => {
+      objectIndex = Number(select.value)
+      refresh()
+    }
+    function action(text, fn) {
+      const b = document.createElement('button')
+      b.textContent = text
+      b.onclick = fn
+      group.append(b)
+    }
+    const obj = list[objectIndex]
+    if (obj) {
+      group.append(select)
+      for (const key of ['x', 'z'])
+        field(group, key.toUpperCase() + ', м', obj[key], (v) =>
+          change((q) => (q.furniture[objectIndex][key] = v)),
+        )
+      action('Повернуть ↻', () => change((q) => (q.furniture[objectIndex].turn = (obj.turn + 1) % 4)))
+      if (model.levels > 1)
+        action('Сменить этаж', () =>
+          change((q) => (q.furniture[objectIndex].floor = (obj.floor + 1) % model.levels)),
+        )
+      action('Убрать', () => change((q) => q.furniture.splice(objectIndex, 1)))
+    }
+    const add = document.createElement('select')
+    add.setAttribute('aria-label', 'Новый предмет')
+    for (const [k, v] of Object.entries(names)) add.add(new Option(v, k))
+    group.append(add)
+    action('+ Мебель', () => {
+      objectIndex = list.length
+      change((q) =>
+        (q.furniture ??= []).push({ kind: add.value, x: 0, z: 0, floor: mode === 'upper' ? 1 : 0, turn: 0 }),
+      )
+    })
+    id('stairs').hidden = model.levels < 2
+    id('stairs').textContent = p.stair ? 'Убрать лестницу' : 'Добавить лестницу'
+    if (p.stair)
+      for (const [k, name] of Object.entries({
+        x: 'Ось лестницы X, м',
+        z: 'Начало Z, м',
+        w: 'Ширина марша, м',
+        run: 'Длина марша, м',
+      }))
+        field(interior, name, p.stair[k], (v) => change((q) => (q.stair[k] = v)))
+    const decor = $('.decor')
+    decor.replaceChildren()
+    if (p.finish === 'classic') {
+      for (const [key, label] of Object.entries({
+        trim: 'Наличники',
+        accent: 'Нижние рамы',
+        base: 'Цоколь',
+        number: '№ дома · 0 выкл.',
+        transom: 'Доля фрамуги',
+      }))
+        field(
+          decor,
+          label,
+          p.decor[key],
+          (v) => change((q) => (q.decor[key] = v)),
+          ['number', 'transom'].includes(key) ? 'number' : 'color',
+        )
+    }
+    if (p.finish === 'merchant') {
+      decor.append('1 этаж · кирпич 380 мм. Выше · деревянный каркас 200 мм.')
+      for (const [key, label] of Object.entries({
+        brick: 'Кирпич',
+        trim: 'Наличники',
+        accent: 'Резьба и рамы',
+        roof: 'Кровля',
+        rise: 'Подъём крыши, м',
+        transom: 'Доля фрамуги',
+      })) {
+        field(
+          decor,
+          label,
+          p.decor[key],
+          (v) => change((q) => (q.decor[key] = v)),
+          ['rise', 'transom'].includes(key) ? 'number' : 'color',
+        )
+      }
+      const roof = roofParts(p)
+      if (!roof || roof.wing || roof.r - roof.l < 4)
+        decor.append('Для слухового окна нужен прямоугольный контур шириной от 4 м.')
+    }
+    if (p.finish === 'heritage') {
+      for (const [key, label] of Object.entries({
+        trim: 'Дерево отделки',
+        roof: 'Кровля',
+        rise: 'Подъём крыши, м',
+        archWidth: 'Доля ширины арки',
+        transom: 'Доля фрамуги',
+        spire: 'Шпиль, м · 0 выкл.',
+        teeth: 'Шаг резьбы, м',
+        number: '№ дома · 0 выкл.',
+      })) {
+        field(
+          decor,
+          label,
+          p.decor[key],
+          (v) => change((q) => (q.decor[key] = v)),
+          ['trim', 'roof'].includes(key) ? 'color' : 'number',
+        )
+      }
+      if (!roofParts(p))
+        decor.append(
+          'Для фронтона нужен прямоугольник или контур с вырезом сзади слева. Сейчас крыша плоская.',
+        )
+    }
     $('.foot').textContent =
-      sys.note +
+      (p.finish === 'merchant' ? 'Над широким входом два окна' : sys.note) +
       '. Эскиз без расчёта нагрузок' +
       (model.levels > 1 ? '. На этажах один план. Над входом — окно.' : '')
     msg(
@@ -400,6 +564,13 @@ export function planner(parent, item, api) {
   function context(e, sel, q) {
     menu.close()
     if (draft.points.length) return msg('Завершите построение или нажмите Esc.', true)
+    if (sel?.type === 'furniture') {
+      objectIndex = sel.i
+      choose('select', null)
+      settings(true)
+      $('.objects').scrollIntoView({ block: 'nearest' })
+      return
+    }
     choose('select', sel)
     if (!sel) return
     menu.show(e, model.plan, sel, q, {
@@ -452,6 +623,7 @@ export function planner(parent, item, api) {
             s.outline = pts
             s.openings = []
             s.partitions = []
+            delete s.stair
           }, null)
         ) {
           board.fit(model.plan)
@@ -524,11 +696,7 @@ export function planner(parent, item, api) {
     }
     if (tool !== 'select') {
       const r = nearest(model.plan, q)
-      hover = ['partition', 'outline'].includes(tool)
-        ? snap(q)
-        : board.near(r.point, q)
-          ? r.point
-          : null
+      hover = ['partition', 'outline'].includes(tool) ? snap(q) : board.near(r.point, q) ? r.point : null
       ghost = null
       if (hover && ['door', 'window'].includes(tool)) {
         ghost = proposal(model.plan, r)
@@ -551,6 +719,12 @@ export function planner(parent, item, api) {
       draw()
     }
   }
+  id('evening').onclick = () => {
+    const evening = id('evening').getAttribute('aria-pressed') !== 'true'
+    id('evening').setAttribute('aria-pressed', String(evening))
+    id('evening').textContent = evening ? 'День' : 'Сумерки'
+    volume?.daylight(evening ? 0.13 : 1)
+  }
   id('front').onclick = () => {
     front = true
     mode = 'whole'
@@ -566,9 +740,7 @@ export function planner(parent, item, api) {
   canvas.onpointerup = (e) => {
     const sel = drag?.sel
     const clicked =
-      sel &&
-      !drag.next &&
-      Math.hypot(e.clientX - drag.start.clientX, e.clientY - drag.start.clientY) < 3
+      sel && !drag.next && Math.hypot(e.clientX - drag.start.clientX, e.clientY - drag.start.clientY) < 3
     if (drag?.next) apply(drag.next)
     drag = null
     if (clicked) context(e, sel, board.coord(e))
@@ -606,10 +778,34 @@ export function planner(parent, item, api) {
       mode = b.dataset.mode
       refresh()
     }
-  id('finish').onchange = (e) => change((p) => (p.finish = e.target.value))
+  id('stairs').onclick = () => {
+    if (model.plan.stair) return change((p) => delete p.stair)
+    const { l, r, t, b } = bounds(model.plan.outline)
+    const run = Math.max(1.45 * model.h, 4)
+    for (let x = l + 1; x < r - 0.8; x += 0.5)
+      for (let z = b - 1; z > t + run + 0.8; z -= 0.5) {
+        const next = structuredClone(model)
+        next.plan.stair = { x, z, w: 1.2, run }
+        try {
+          normalizePlanModel(next)
+        } catch {
+          continue
+        }
+        return apply(next)
+      }
+    msg('Для прямого марша нет свободного места вдоль оси Z', true)
+  }
+  id('finish').onchange = (e) => {
+    if (['heritage', 'merchant', 'classic'].includes(e.target.value) && model.plan.type === 'house')
+      mode = 'whole'
+    change((p) => {
+      if (p.finish !== e.target.value) delete p.decor
+      p.finish = e.target.value
+    })
+  }
   id('type').onchange = (e) => change((p) => (p.type = e.target.value))
   id('system').onchange = (e) => change((p) => (p.system = e.target.value))
-  function restore(from, to) {
+  function restoreHistory(from, to) {
     if (from.length) {
       to.push(model)
       model = from.pop()
@@ -633,9 +829,9 @@ export function planner(parent, item, api) {
     if (draft.points.length) {
       draft.points.pop()
       refresh()
-    } else restore(history, future)
+    } else restoreHistory(history, future)
   }
-  id('redo').onclick = () => restore(future, history)
+  id('redo').onclick = () => restoreHistory(future, history)
   id('leave').onclick = () => {
     if ((!item && id('title').value) || draft.points.length || JSON.stringify(model) !== initial)
       return confirmAction(
@@ -646,43 +842,58 @@ export function planner(parent, item, api) {
       )
     api.quit()
   }
-  let pending=null, restored=false
-  try {pending=localStorage.getItem(api.draftKey)}catch{}
-  id('restorePlan').hidden=!pending
-  function restore(value,name,local){
-    const next=normalizePlanModel(value)
-    const size=[next.w,next.d].map(n=>Number(n.toFixed(3))).join(' × ')
-    confirmAction('Открыть план '+size+' м?', 'В редакторе появится выбранный вариант. Файл объекта изменится только после сохранения.', 'Открыть',()=>{
-      settings(false)
-      choose('select')
-      if(apply(next,null)){
-        if(!item && name)id('title').value=name
-        restored=local
-        msg('План открыт. Чтобы вернуться к предыдущему, нажмите Ctrl+Z.')
-      }
-    })
+  let pending = null,
+    restored = false
+  try {
+    pending = localStorage.getItem(api.draftKey)
+  } catch {}
+  id('restorePlan').hidden = !pending
+  function restore(value, name, local) {
+    const next = normalizePlanModel(value)
+    const size = [next.w, next.d].map((n) => Number(n.toFixed(3))).join(' × ')
+    confirmAction(
+      'Открыть план ' + size + ' м?',
+      'В редакторе появится выбранный вариант. Файл объекта изменится только после сохранения.',
+      'Открыть',
+      () => {
+        settings(false)
+        choose('select')
+        if (apply(next, null)) {
+          if (!item && name) id('title').value = name
+          restored = local
+          msg('План открыт. Чтобы вернуться к предыдущему, нажмите Ctrl+Z.')
+        }
+      },
+    )
   }
-  id('restorePlan').onclick=()=>{
-    try{const data=JSON.parse(pending);restore(data.model,data.name,true)}
-    catch(e){msg('Ошибка черновика. '+e.message,true)}
+  id('restorePlan').onclick = () => {
+    try {
+      const data = JSON.parse(pending)
+      restore(data.model, data.name, true)
+    } catch (e) {
+      msg('Ошибка черновика. ' + e.message, true)
+    }
   }
-  id('exportPlan').onclick=()=>{
-    const a=document.createElement('a')
-    a.download=(id('title').value.trim()||'План')+'.json'
-    a.href=URL.createObjectURL(new Blob([JSON.stringify(model,null,2)],{type:'application/json'}))
+  id('exportPlan').onclick = () => {
+    const a = document.createElement('a')
+    a.download = (id('title').value.trim() || 'План') + '.json'
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(model, null, 2)], { type: 'application/json' }))
     a.click()
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   }
-  id('importPlan').onclick=()=>id('planFile').click()
-  id('planFile').onchange=async e=>{
-    const f=e.target.files[0]
-    if(!f)return
-    e.target.value=''
-    try{
-      if(f.size>2000000)throw Error('Файл больше 2 МБ')
-      const data=JSON.parse(await f.text())
-      if(el.isConnected&&!busy)restore(data,'',false)
-    }catch(e){settings(false);msg('Не удалось открыть план. '+e.message,true)}
+  id('importPlan').onclick = () => id('planFile').click()
+  id('planFile').onchange = async (e) => {
+    const f = e.target.files[0]
+    if (!f) return
+    e.target.value = ''
+    try {
+      if (f.size > 2000000) throw Error('Файл больше 2 МБ')
+      const data = JSON.parse(await f.text())
+      if (el.isConnected && !busy) restore(data, '', false)
+    } catch (e) {
+      settings(false)
+      msg('Не удалось открыть план. ' + e.message, true)
+    }
   }
 
   for (const key of ['persist', 'pin'])
@@ -699,19 +910,24 @@ export function planner(parent, item, api) {
       try {
         await api.save(name, model, key === 'pin')
         try {
-          if (localStorage.getItem(api.draftKey) === pending && restored) localStorage.removeItem(api.draftKey)
-        }catch{}
+          if (localStorage.getItem(api.draftKey) === pending && restored)
+            localStorage.removeItem(api.draftKey)
+        } catch {}
       } catch (e) {
         try {
-          const raw=JSON.stringify({name,model})
-          if(localStorage.getItem(api.draftKey)!==pending || (pending&&!restored))throw Error()
-          localStorage.setItem(api.draftKey,raw)
-          pending=raw
-          restored=true
-          id('restorePlan').hidden=false
-          msg(e.message+' Черновик сохранён на устройстве. После перезапуска DeepSeek Harness откройте «Параметры → Открыть черновик».',true)
-        }catch{
-          msg(e.message+' План не сохранён. Выберите «Параметры → Скачать план JSON».',true)
+          const raw = JSON.stringify({ name, model })
+          if (localStorage.getItem(api.draftKey) !== pending || (pending && !restored)) throw Error()
+          localStorage.setItem(api.draftKey, raw)
+          pending = raw
+          restored = true
+          id('restorePlan').hidden = false
+          msg(
+            e.message +
+              ' Черновик сохранён на устройстве. После перезапуска DeepSeek Harness откройте «Параметры → Открыть черновик».',
+            true,
+          )
+        } catch {
+          msg(e.message + ' План не сохранён. Выберите «Параметры → Скачать план JSON».', true)
         }
       } finally {
         busy = false
@@ -758,10 +974,13 @@ export function planner(parent, item, api) {
   if (previewCanvas) ro.observe(previewCanvas)
   ro.observe(canvas)
   refresh()
-  if (item && !item.model?.plan)
-    msg('Создан эскиз по габаритам. Сохранение заменит прежнюю модель.', true)
-  if(!api.compatible)msg('Сервер не подтвердил поддержку планов. Доступен локальный черновик. Для записи в проект перезапустите DeepSeek Harness.',true)
-  if(pending)msg('Есть локальный черновик. Откройте его в параметрах здания.')
+  if (item && !item.model?.plan) msg('Создан эскиз по габаритам. Сохранение заменит прежнюю модель.', true)
+  if (!api.compatible)
+    msg(
+      'Сервер не подтвердил поддержку планов. Доступен локальный черновик. Для записи в проект перезапустите DeepSeek Harness.',
+      true,
+    )
+  if (pending) msg('Есть локальный черновик. Откройте его в параметрах здания.')
   return () => {
     abort.abort()
     ro.disconnect()

@@ -2,12 +2,14 @@
   <div class="top">
     <button id="back" title="Назад" aria-label="Назад">←</button>
     <div class="tabs"><button id="all">Весь проект</button><button id="house">Дом</button><button id="walk">Прогулка</button></div>
+    <button id="malay" hidden>Улица Малай</button><button id="studies" hidden>Эскизы</button><button id="tram" hidden>Трамвай № 2</button><button id="tour" hidden>Пройти улицу</button>
     <button id="newPlan" title="Создать новый план">+ План</button><button id="new" title="Создать объект проекта">+ Объект</button><button id="map">Карта</button><button id="reload" title="Обновить проект" aria-label="Обновить проект">↻</button>
   </div>
   <div class="stage">
     <canvas tabindex="0" aria-label="Трёхмерная карта проекта"></canvas>
     <div id="pins"></div><div id="aim" hidden>＋</div>
     <div id="tools"><button id="light">Сумерки</button><button id="plus" aria-label="Приблизить">＋</button><button id="minus" aria-label="Отдалить">−</button></div>
+    <div id="ride" hidden><strong id="rideName"></strong><button id="interior">В салон</button><button id="pauseRide">Пауза</button><button id="soundRide">Звук</button><button id="exitRide">Выйти</button></div>
     <div id="motion" hidden><button id="auto">Пройти маршрут</button><button id="forward" aria-label="Вперёд">↑</button><button id="reverse" aria-label="Назад по улице">↓</button></div>
     <div id="hint"></div><div id="status" role="status" hidden></div>
     <div id="editor" hidden>

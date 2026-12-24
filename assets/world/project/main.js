@@ -1,7 +1,8 @@
+import {eligible,streetData} from './street.js'
 import {planner} from './planner.js'
 import layout from './layout.html'
 import css from './style.css'
-import {project} from './model.js'
+import {project,projection} from './model.js'
 import {viewer} from './viewer.js'
 
 export function mount(el,host){
@@ -11,7 +12,7 @@ export function mount(el,host){
   let canvas=root.querySelector('canvas');const list=$('objects')
   const ctrl=new AbortController()
   let session,model,selected,mode='all',v,edited,original,placing,timer,seq=0,saving=false
-  let disposePlan
+  let street=false, extras=false,disposePlan
   function openPlan(m){
     if(saving||disposePlan||!model)return
     if(mode==='walk')go('house')
@@ -30,6 +31,12 @@ export function mount(el,host){
             throw Error('В проекте есть другой план. Откройте объект заново и сравните с черновиком.')
           model.supportsPlans=true
         }
+        if(value.plan?.lampOnly&&!model.evening)throw Error('Для сохранения освещения перезапустите Фестрал.')
+        if(value.plan?.furniture&&!model.furnished)throw Error('Для сохранения мебели перезапустите Фестрал.')
+        if(value.plan?.finish==='classic'&&!model.classic)throw Error('Для записи фигурных наличников перезагрузите Фестрал.')
+        if(value.plan?.finish==='merchant'&&!model.mixed)throw Error('Для записи смешанного фасада перезагрузите Фестрал.')
+        if((value.plan?.stair||value.plan?.lighting!=null)&&!model.interiors)throw Error('Перезагрузите Фестрал для записи интерьера.')
+        if(value.plan?.finish==='heritage'&&!model.heritage){const fresh=await host.load();if(fresh.heritageVersion!==1)throw Error('Для сохранения резного фасада перезапустите DeepSeek Harness.');model.heritage=true}
         if(!folder) folder=(await host.create(name)).folder
         const result=await host.save(folder,value)
         if(!result?.plan)throw Error('Сервер не подтвердил запись плана.')
@@ -64,6 +71,21 @@ export function mount(el,host){
       model.sites.length+' на карте · '+model.missing.length+' без координат · '+(model.land?
         'Рельеф '+model.sites.filter(a=>a.elevation!=null).length+'/'+model.sites.length:'Нет сетки высот'):
       m.lat.toFixed(6)+', '+m.lon.toFixed(6)+' · '+height+(m.model.kind==='point'?' · точка':m.saved?' · модель проекта':' · эскиз')
+    if(street){
+      const sketches=model.sites.filter(a=>a.approx).length
+      $('meta').textContent=mode==='all'
+        ? (model.sites.length-sketches)+' адресных объектов · '+model.sites.filter(a=>a.historical).length+' по фото'+(sketches?' · '+sketches+' условных':'')
+        : m.approx?'Условная застройка':m.model.plan?'Модель проекта':m.historical?'По фото · положение примерное':m.view&&m.title==='Волкова 68'?'Контур OSM · место уточняется':'Контур OSM · фасад приблизительный'
+      if(m.view && mode!=='all'){
+        const link=document.createElement('a')
+        link.href='https://pastvu.com/p/'+m.view
+        link.target='_blank'
+        link.rel='noopener noreferrer'
+        link.style.color='inherit'
+        link.textContent='Снимок PastVu ↗'
+        $('meta').append(' · ',link)
+      }
+    }
     $('photos').textContent='Фото · '+(m.photos||0)
     $('hint').textContent=mode==='walk'?'WASD или стрелки · Потяните для обзора':mode==='house'?
       'Потяните для поворота · Колесо для масштаба':
@@ -71,20 +93,50 @@ export function mount(el,host){
   }
   function change(next,m){
     selected=m;mode=next
-    $('edit').hidden=!!m.model.plan;list.value=m.folder
+    $('photos').hidden=!!m.virtual
+    $('plan').hidden=street&&!m.model.plan
+    $('edit').hidden=street||!!m.model.plan;list.value=m.folder
     for(const id of ['all','house','walk'])$(id).setAttribute('aria-pressed',String(id===mode))
     $('pins').hidden=mode!=='all'
     $('motion').hidden=mode!=='walk'
-    $('auto').hidden=!!m.model.plan||!m.home||m.model.kind!=='house'
+    $('auto').hidden=street||!!m.model.plan||!m.home||m.model.kind!=='house'
     meta()
-    host.presence?.(m.folder)
+    if(!m.virtual)host.presence?.(m.folder)
   }
   function labels(points,focus,width,height){
     const used=[]
-    for(const {m,x,y} of points.sort((a,b)=>Number(b.m===focus)-Number(a.m===focus))){
+    for(const {m,x,y} of points.sort((a,b)=>Number(b.m===focus)-Number(a.m===focus)||Number(!!a.m.approx)-Number(!!b.m.approx))){
       const pin=m.pin
       pin.hidden=x<0||x>width||y<0||y>height
+      if(m.leader)m.leader.hidden=true
       if(pin.hidden)continue
+      if(street && !m.approx){
+        const label=m.title.replace(/^Волкова /,'').replace(', флигель','ф')
+        const w=label.length*7+14, dir=m.model.yaw>0?-1:1
+        let box
+        for(const dy of [0,-22,22,-44,44]){
+          for(const dx of [32,68,104,-32,-68]){
+            const u=x+dir*dx,v=y+dy
+            if(u<w/2||u>width-w/2||v<12||v>height-12)continue
+            if(!used.some(b=>Math.abs(b.x-u)<(b.w+w)/2+3&&Math.abs(b.y-v)<21)){
+              box={x:u,y:v,w};break
+            }
+          }
+          if(box)break
+        }
+        if(box){
+          used.push(box)
+          const line=m.leader
+          line.hidden=false
+          line.style.left=x+'px';line.style.top=y+'px'
+          line.style.width=Math.hypot(box.x-x,box.y-y)+'px'
+          line.style.transform='rotate('+Math.atan2(box.y-y,box.x-x)+'rad)'
+          pin.style.left=box.x+'px';pin.style.top=box.y+'px'
+          pin.className='pin number'+(m===focus?' hot':'')
+          pin.textContent=label
+          continue
+        }
+      }
       const w=Math.min(155,m.title.length*7+18),px=Math.max(w/2,Math.min(width-w/2,x))
       const dot=used.some(b=>Math.abs(b.x-px)<(b.w+w)/2+4&&Math.abs(b.y-y)<29)
       if(!dot)used.push({x:px,y,w})
@@ -149,8 +201,16 @@ export function mount(el,host){
       session=new AbortController()
       v=null;selected=null
       $('light').textContent='Сумерки'
-      model=project(data)
-      model.catalogRoot=data.catalogRoot;model.supportsPlans=String(data.planVersion)==='1'
+      const available=eligible(data)
+      street=street&&available
+      $('malay').hidden=!available
+      $('malay').setAttribute('aria-pressed',String(street))
+      $('studies').setAttribute('aria-pressed',String(extras))
+      $('tram').hidden=$('studies').hidden=$('tour').hidden=!street
+      for(const key of ['newPlan','new','locate'])$(key).hidden=street
+      model=project(street?streetData(data,extras,projection):data)
+      model.street=street
+      model.evening=data.eveningVersion===1;model.furnished=data.furnitureVersion===1;model.classic=data.classicVersion===1;model.mixed=data.mixedVersion===1;model.interiors=data.interiorVersion===1;model.heritage=data.heritageVersion===1;model.catalogRoot=data.catalogRoot;model.supportsPlans=String(data.planVersion)==='1'
       model.custom=!!data.terrain
       canvas.hidden=!model.sites.length
       const all=[...model.sites,...model.missing]
@@ -159,16 +219,21 @@ export function mount(el,host){
         list.add(new Option(m.title+(m.id?'':' · без координат'),m.folder))
         if(!m.id)continue
         const pin=m.pin=document.createElement('button')
-        pin.title=m.title;pin.setAttribute('aria-label',m.title)
+        if(street&&!m.approx){
+          m.leader=document.createElement('span')
+          m.leader.className='leader'
+          $('pins').append(m.leader)
+        }
+        pin.dataset.study=String(!!m.approx);pin.title=m.title;pin.setAttribute('aria-label',m.title)
         pin.onclick=()=>go('house',m)
         $('pins').append(pin)
       }
       for(const id of ['all','house','walk','photos','edit','plus','minus','light'])$(id).disabled=!model.sites.length
       $('locate').disabled=!all.length
       if(model.sites.length){
-        v=viewer(canvas,model,{change,labels,warn,placing:()=>!!placing,place:setPin,hideAim:()=>{$('aim').hidden=true},day:on=>$('light').textContent=on?'Сумерки':'День',node:host.node,play:on=>$('auto').textContent=on?'Остановиться':'Пройти маршрут'},session.signal)
+        v=viewer(canvas,model,{riding,change,labels,warn,placing:()=>!!placing,place:setPin,hideAim:()=>{$('aim').hidden=true},day:on=>$('light').textContent=on?'Сумерки':'День',node:host.node,play:on=>{ $('auto').textContent=on?'Остановиться':'Пройти маршрут';$('tour').textContent=on?'Остановиться':'Пройти улицу'}},session.signal)
         const found=byFolder(folder)
-        go(found?'house':'all',found||model.sites.find(m=>m.home)||model.sites[0])
+        go(found?'house':'all',found||(street&&model.sites.find(m=>m.folder==='Волкова-42'))||model.sites.find(m=>m.home)||model.sites[0])
         warn((data.warnings||[]).join(' · '))
       }else{
         $('meta').textContent='В проекте нет объектов с координатами'
@@ -190,6 +255,23 @@ export function mount(el,host){
   $('reload').onclick=()=>load(selected?.folder)
   $('plus').onclick=()=>v?.zoom(.77);$('minus').onclick=()=>v?.zoom(1.3)
   $('light').onclick=()=>{$('light').textContent=v.light()===1?'Сумерки':'День'}
+  $('malay').onclick=()=>{if(!saving){street=!street;load()}}
+  $('studies').onclick=()=>{extras=!extras;load()}
+  function riding(state){
+    $('ride').hidden=!state
+    $('motion').hidden=!!state||mode!=='walk'
+    $('hint').hidden=$('plus').hidden=$('minus').hidden=!!state
+    $('tram').setAttribute('aria-pressed',String(!!state))
+    if(!state)return
+    $('rideName').textContent='№ 2 · '+state.name
+    $('interior').textContent=state.inside?'Снаружи':'В салон'
+    $('pauseRide').textContent=state.done?'Повторить':state.paused?'Продолжить':'Пауза'
+    $('soundRide').disabled=state.done||state.paused
+    $('soundRide').setAttribute('aria-pressed',String(state.sound))
+    $('soundRide').textContent=state.sound?'Выключить звук':'Звук'
+  }
+  for(const key of ['tram','interior','pauseRide','soundRide','exitRide'])$(key).onclick=()=>v?.tram(key)
+  $('tour').onclick=()=>v?.tour()
   $('auto').onclick=()=>v.play()
   for(const [id,n] of [['forward',1],['reverse',-1]]){
     const b=$(id)

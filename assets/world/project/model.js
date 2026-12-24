@@ -1,3 +1,4 @@
+import {frontage} from './frontage.js'
 import kazan from './kazan.json'
 import {builders} from '../example/kazan.js'
 import base from './lesgafta.json'
@@ -80,6 +81,7 @@ export function local(m,x,z){
 import {construct} from './construction.js'
 import {blocked,inside} from './plan.js'
 export function site(p,box){
+  if(p.facade)return frontage(p,box)
   if(p.plan)return construct(p,box)
   if(p.kind==='point'){
     box(0,1.3,0,.13,2.7,.13,'#373f50')
@@ -114,3 +116,31 @@ export function eyeHeight(sites,ground,x,z){
  return ground(x,z)+1.65
 }
 
+// Keep floor identity on the landings. Enter the flight only through an open end.
+export function walkStep(sites,ground,from,x,z){
+ const [oldX,eye,oldZ]=from
+ if(!free(sites,x,z))return from
+ for(const m of sites){
+  const p=m.model.plan,s=p?.stair
+  if(!s)continue
+  const a=m.model.yaw*rad,c=Math.cos(a),d=Math.sin(a)
+  const relative=(X,Z)=>[(X-m.x)*c-(Z-m.z)*d,(X-m.x)*d+(Z-m.z)*c]
+  const q=relative(x,z),prev=relative(oldX,oldZ)
+  const floor=m.y+.025+1.65,h=m.model.h
+  const upper=inside(prev,p)&&eye>floor+h/2
+  if(upper&&(!inside(q,p)||blocked(p,q,true)))return from
+  if(!inside(q,p))continue
+  const on=([u,v])=>Math.abs(u-s.x)<=s.w/2+.06 && v<s.z && v>s.z-s.run
+  if(on(q)){
+    if(Math.abs(q[0]-s.x)>s.w/2-.16)return from
+    if(!on(prev)&&(upper?prev[1]>s.z-s.run:prev[1]<s.z))return from
+    const elevation=(s.z-q[1])*h/s.run
+    if(Math.abs(floor+elevation-eye)>.34)return from
+    return [x,floor+elevation,z]
+  }
+  if(on(prev)&&q[1]>s.z-s.run&&q[1]<s.z)return from
+  if(upper&&Math.abs(q[0]-s.x)<s.w/2+.12&&q[1]>=s.z&&q[1]<s.z+.16)return from
+  return [x,floor+(upper?h:0),z]
+ }
+ return [x,eyeHeight(sites,ground,x,z),z]
+}

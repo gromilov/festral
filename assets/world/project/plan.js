@@ -1,3 +1,4 @@
+import { names } from './furniture.js'
 import { systems } from './systems.js'
 // Metres, x east and z south before site rotation. The origin stays fixed during edits.
 export const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
@@ -79,6 +80,46 @@ export function normalizePlanModel(m) {
     partitions: src.partitions.map(({ a, b }) => ({ a: point(a), b: point(b) })),
     openings: [],
   }
+  if (src.finish === 'classic' || src.finish === 'heritage' || src.finish === 'merchant') {
+    const d = src.decor ?? {}
+    const tint = (v) => {
+      check(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v), 'Проверьте цвет отделки')
+      return v
+    }
+    p.finish = src.finish
+    if (p.finish === 'classic') {
+      p.decor = {
+        trim: tint(d.trim ?? '#cfb28b'),
+        accent: tint(d.accent ?? '#672f22'),
+        base: tint(d.base ?? '#955c49'),
+        number: number(d.number ?? 0, 0, 999),
+        transom: number(d.transom ?? 0.27, 0.2, 0.45),
+      }
+      check(Number.isInteger(p.decor.number), 'Введите целый номер дома')
+    } else if (p.finish === 'merchant') {
+      p.system = 'brick'
+      p.decor = {
+        trim: tint(d.trim ?? '#673724'),
+        accent: tint(d.accent ?? '#f1d59d'),
+        brick: tint(d.brick ?? '#b7603b'),
+        roof: tint(d.roof ?? '#504a45'),
+        rise: number(d.rise ?? 2.25, 1.35, 5),
+        transom: number(d.transom ?? 0.3, 0.2, 0.45),
+      }
+    } else {
+      p.decor = {
+        archWidth: number(d.archWidth ?? 0.68, 0.46, 0.78),
+        transom: number(d.transom ?? 0.3, 0.2, 0.45),
+        rise: number(d.rise ?? 3.05, 0.6, 7),
+        spire: number(d.spire ?? 1.95, 0, 5),
+        teeth: number(d.teeth ?? 0.09, 0.06, 0.5),
+        trim: tint(d.trim ?? '#512e23'),
+        roof: tint(d.roof ?? '#504a45'),
+        number: number(d.number ?? 0, 0, 999),
+      }
+      check(Number.isInteger(p.decor.number), 'Номер дома должен быть целым')
+    }
+  }
   const n = p.outline.length,
     walls = edges(p),
     { w, d } = bounds(p.outline)
@@ -113,6 +154,55 @@ export function normalizePlanModel(m) {
     Number.isInteger(levels) && typeof m.paint === 'string' && /^#[0-9a-f]{6}$/i.test(m.paint),
     'Проверьте этажность и цвет',
   )
+  if (src.lampOnly === true) p.lampOnly = true
+  if (src.furniture != null) {
+    check(Array.isArray(src.furniture) && src.furniture.length <= 96, 'До 96 предметов')
+    p.furniture = src.furniture.map(({ kind, x, z, turn, floor }) => {
+      check(
+        Object.hasOwn(names, kind) && Number.isInteger(turn) && Number.isInteger(floor),
+        'Проверьте предмет',
+      )
+      return {
+        kind,
+        x: number(x, -100, 100),
+        z: number(z, -100, 100),
+        turn: number(turn, 0, 3),
+        floor: number(floor, 0, 5),
+      }
+    })
+  }
+  if (src.lighting != null) p.lighting = number(src.lighting, 0, 100)
+  if (src.stair && levels >= 2) {
+    const s = src.stair
+    p.stair = {
+      x: number(s.x, -100, 100),
+      z: number(s.z, -100, 100),
+      w: number(s.w, 0.9, 3),
+      run: number(s.run, h, 16),
+    }
+    const a = s.x - s.w / 2 - 0.18,
+      b = s.x + s.w / 2 + 0.18,
+      t = s.z - s.run - 0.75,
+      u = s.z + 0.75
+    const corners = [
+      [a, t],
+      [b, t],
+      [b, u],
+      [a, u],
+    ]
+    const margin = 'Оставьте место для лестницы и двух площадок'
+    check(
+      corners.every((q) => inside(q, p)),
+      margin,
+    )
+    for (const e of walls) {
+      check(
+        ![e.a, e.b].some(([x, z]) => x >= a && x <= b && z >= t && z <= u) &&
+          !corners.some((q, i) => crosses(e, { a: q, b: corners[(i + 1) % 4] })),
+        margin,
+      )
+    }
+  }
   for (const v of src.openings) {
     const { wall, kind } = v
     check(
@@ -125,10 +215,7 @@ export function normalizePlanModel(m) {
     const height = number(v.h, kind === 'door' ? 1.8 : 0.3, 5),
       at = number(v.at, 0, dist(a, b))
     check(sill + height <= h - 0.4 + eps, 'Оставьте 40 см на перемычку и перекрытие')
-    check(
-      Math.min(at, dist(a, b) - at) >= width / 2 + 0.18 - eps,
-      'Сместите проём дальше от края стены',
-    )
+    check(Math.min(at, dist(a, b) - at) >= width / 2 + 0.18 - eps, 'Сместите проём дальше от края стены')
     check(
       !p.openings.some((o) => o.wall === wall && Math.abs(o.at - at) < (width + o.w) / 2 + 0.24 - eps),
       'Между проёмами нужно 24 см',
@@ -139,7 +226,15 @@ export function normalizePlanModel(m) {
           const r = projectPoint({ a, b }, q)
           check(r.gap > 0.05 || Math.abs(r.at - at) > width / 2 + 0.08, 'Проём попал на стык стен')
         }
-    p.openings.push({ wall, kind, at, w: width, h: height, sill })
+    p.openings.push({
+      wall,
+      kind,
+      at,
+      w: width,
+      h: height,
+      sill,
+      ...(v.upperPlain === true && kind === 'window' ? { upperPlain: true } : {}),
+    })
   }
   return { kind: 'house', w, d, h, levels, paint: m.paint, yaw: number(m.yaw, -180, 180), plan: p }
 }
@@ -201,13 +296,17 @@ export function starter(m = {}) {
     },
   })
 }
-export function blocked(p, q) {
+export function blocked(p, q, upper = false) {
   return edges(p).some((e, i) => {
     const r = projectPoint(e, q)
     return (
       r.gap < (i < p.outline.length ? 0.35 : 0.25) &&
       !p.openings.some(
-        (o) => o.wall === i && o.kind === 'door' && Math.abs(o.at - r.at) < o.w / 2 - 0.14,
+        (o) =>
+          o.wall === i &&
+          (!upper || i >= p.outline.length) &&
+          o.kind === 'door' &&
+          Math.abs(o.at - r.at) < o.w / 2 - 0.14,
       )
     )
   })
